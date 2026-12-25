@@ -56,11 +56,19 @@ class Fixture: NSObject {
         Log.write("changed", ["value": changes])
     }
 
+    /// What the text fields hold, for the log.
+    var contents: [String: String] { [:] }
+
+    /// Logs the contents first: a value written through accessibility posts no change event, and this still shows it.
     func reset() {
+        let before = contents
+        clear()
         changes = 0
         status.stringValue = "Changes: 0"
-        Log.write("reset")
+        Log.write("reset", ["fields": before])
     }
+
+    func clear() {}
 
     func menuItem() { Log.write("menu", ["target": "Export"]) }
     func selfTest() {}
@@ -131,22 +139,29 @@ final class FormFixture: Fixture, NSTextFieldDelegate, NSTableViewDataSource, NS
         reset()
     }
 
-    override func reset() {
+    override var contents: [String: String] {
+        Dictionary(uniqueKeysWithValues: fields.map { (exposed($0).accessibilityLabel() ?? "", Self.shown($0)) })
+    }
+
+    /// A secure value is logged by length only, the same rule the engine follows.
+    private static func shown(_ field: NSTextField) -> String {
+        field is NSSecureTextField ? "\(field.stringValue.count) characters" : field.stringValue
+    }
+
+    override func clear() {
         window.makeFirstResponder(nil)
         fields.forEach { $0.stringValue = "" }
         checks.forEach { $0.state = .off }
         popup.selectItem(at: 0)
         table.deselectAll(nil)
         send.isEnabled = false
-        super.reset()
     }
 
     func controlTextDidChange(_ note: Notification) {
         let field = note.object as! NSTextField
         let host = field.window as! FixtureWindow
-        // A secure value is logged by length only, the same rule the engine follows.
         Log.write("value", ["target": exposed(field).accessibilityLabel() ?? "", "by_key": host.inKeyEvent,
-                            "value": field is NSSecureTextField ? "\(field.stringValue.count) characters" : field.stringValue])
+                            "value": Self.shown(field)])
         if field === amount, host.inKeyEvent { send.isEnabled = !field.stringValue.isEmpty }
     }
 
@@ -227,10 +242,9 @@ final class ListFixture: Fixture, NSTableViewDataSource, NSTableViewDelegate {
         return n < 1000 ? "Item \(n)" : "Item \(n / 1000),\(String(format: "%03d", n % 1000))"
     }
 
-    override func reset() {
+    override func clear() {
         table.deselectAll(nil)
         table.scrollRowToVisible(0)
-        super.reset()
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { 5000 }
@@ -261,7 +275,8 @@ final class UserFixture: Fixture, NSTextViewDelegate {
         window.initialFirstResponder = text
     }
 
-    override func reset() { text.string = ""; super.reset() }
+    override var contents: [String: String] { ["Diary": text.string] }
+    override func clear() { text.string = "" }
 
     func textView(_ view: NSTextView, shouldChangeTextIn range: NSRange, replacementString string: String?) -> Bool {
         Log.write("char", ["value": string ?? ""])

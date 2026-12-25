@@ -2,6 +2,7 @@ import AppKit
 
 // App:    fixture [form|list|user] --log PATH [--selftest]   (a bundle names its kind in Info.plist)
 // Typist: fixture type --log PATH --pid USER_PID --seconds N
+// Check:  fixture preflight                          (permissions of the calling terminal, never prompts)
 // Signals to an app: SIGUSR1 makes one visible change, SIGUSR2 resets the window.
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -36,6 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Log.write("exposed", ["labels": children.compactMap { $0.accessibilityLabel() }, "ids": children.compactMap { $0.accessibilityIdentifier() }])
             fixture.selfTest()
             fixture.change()
+            fixture.reset()
             bar.item(at: 1)!.submenu!.performActionForItem(at: 0)
             exit(0)
         }
@@ -57,7 +59,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
-if CommandLine.arguments.dropFirst().first == "type" { runTypist() }
+switch CommandLine.arguments.dropFirst().first {
+case "type": runTypist()
+case "preflight":
+    let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+    let state = ["accessibility": AXIsProcessTrusted(), "post_events": CGPreflightPostEventAccess(),
+                 "screen_recording": CGPreflightScreenCaptureAccess(), "screen_locked": session?["CGSSessionScreenIsLocked"] as? Bool ?? false]
+    print(String(decoding: try! JSONSerialization.data(withJSONObject: state, options: .sortedKeys), as: UTF8.self))
+    exit(0)
+default: break
+}
 
 let kind = Bundle.main.object(forInfoDictionaryKey: "QHFixture") as? String ?? CommandLine.arguments.dropFirst().first ?? "form"
 let app = NSApplication.shared

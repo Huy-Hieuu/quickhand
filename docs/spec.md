@@ -259,7 +259,7 @@ No benchmark touches any other app, any existing browser profile, any account or
 | Tool | Modes run |
 |---|---|
 | quickhand | MCP connection, and CLI |
-| agent-desktop | CLI with `-i --compact` and `--since`; `mcp`; a C harness against its library that keeps one adapter alive |
+| agent-desktop | CLI with `-i --compact`; `mcp`; a C harness against its library that keeps one adapter alive. The released 1.4.1 has no `--since`, so its read after a change is a full read |
 | cua-driver | daemon with screenshots off and the fast path on, through `call` and through `mcp`; default mode reported separately |
 | Peekaboo | daemon, `see --tree --no-screenshot`; default `see` reported separately |
 | axcli | CLI |
@@ -274,7 +274,9 @@ Telemetry and update checks of every tool are switched off for the runs, and eac
 
 For each tool and fixture: full read, read after one change, find one element by label, press a button, type 20 characters into a field, read back a value.
 200 repetitions after 10 warm-ups, plus 20 cold repetitions where the engine or daemon is restarted first.
-Recorded per repetition: wall time, bytes out, bytes in, CPU time of the tool's processes, peak memory.
+Recorded per repetition: wall time, bytes out, bytes in, CPU time of the tool's processes, memory (the peak of a one-shot process, the resident size of a daemon after the call), and whether the fixture came to the front.
+The lookup of a ref before a press or a type is not timed here, because layer 2 counts it.
+On F2 only the full read, the read after a change and the find are run.
 Reported: p50, p95, min, and the full list.
 
 ### 7.5 Layer 2: scripted tasks
@@ -321,6 +323,8 @@ bench/
   fixtures/            source of F1 to F7
   tasks/<tool>/        the hand-written scripts of layer 2
   run.py               one entry point, one results directory per run
+  tools.py             one adapter per tool and mode for layer 1
+  tests/               checks of the fixtures and the harness, no permission needed
   results/<date>-<name>/
     meta.json          machine class, system version, tool versions, modes, what was not measured
     ops.jsonl          one line per repetition of layer 1

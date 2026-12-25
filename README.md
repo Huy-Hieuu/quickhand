@@ -16,6 +16,8 @@ What exists today:
 - `bench/`: two small measurement scripts and their raw results.
 - `bench/fixtures/`: our own test apps (a form, a 5,000 row list, a simulated user's window), each logging what really happened to it.
   `python3 bench/tests/test_fixtures.py` builds and checks them, with no permission needed.
+- `bench/run.py` and `bench/tools.py`: the benchmark harness and one adapter per compared tool.
+  It has not produced a comparison yet, because that needs the Accessibility permission.
 
 No claim of speed or token savings is made yet.
 Those claims wait for the benchmark described in `docs/spec.md`.
