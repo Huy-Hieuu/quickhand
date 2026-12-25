@@ -36,6 +36,8 @@ class Fixtures(unittest.TestCase):
             self.assertIn(expected, values)
         self.assertEqual(pick(log, "select", "target"), [("Article 3",)])
         self.assertEqual(pick(log, "sheet_close", "value"), [("9",)])
+        # The last reset shows what the fields held, also for values that posted no change event.
+        self.assertEqual(pick(log, "reset", "fields")[-1][0]["Amount"], "5")
         self.assertEqual(pick(log, "menu", "target"), [("Export",)])
         self.assertEqual(pick(log, "changed", "value"), [(1,)])
 

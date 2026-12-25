@@ -1,0 +1,312 @@
+"""One adapter per tool and mode: how an agent would do each layer 1 operation in that tool's most economical form.
+
+An adapter answers six operations: read, change (read again after one change), find, press, type, value.
+A method returns a Reply. `aim` runs untimed before press, type and value, for tools whose refs die with the next read.
+"""
+import json, os, re, subprocess, tempfile, threading, time
+from dataclasses import dataclass
+
+TIMEOUT_S = 30
+
+
+@dataclass
+class Reply:
+    text: str
+    bytes_in: int
+    images: int = 0
+    cpu_ms: float = 0      # one-shot processes only, daemons are sampled by the runner
+    rss_kb: int = 0
+    failed: bool = False
+
+
+def run(argv, env, stdin="", request=None):
+    """One process, measured with wait4. Output goes to a file, so a daemon that inherits it cannot block the read."""
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as inp:
+        inp.write(stdin.encode())
+        inp.seek(0)
+        p = subprocess.Popen(argv, stdin=inp, stdout=out, stderr=subprocess.STDOUT, env=env)
+        timer = threading.Timer(TIMEOUT_S, p.kill)
+        timer.start()
+        _, status, usage = os.wait4(p.pid, 0)
+        timer.cancel()
+        p.returncode = os.waitstatus_to_exitcode(status)
+        out.seek(0)
+        text = out.read().decode(errors="replace")
+    sent = request if request is not None else " ".join(argv[1:]) + stdin
+    return Reply(text, len(sent.encode()), cpu_ms=(usage.ru_utime + usage.ru_stime) * 1000,
+                 rss_kb=usage.ru_maxrss // 1024, failed=p.returncode != 0)
+
+
+class Mcp:
+    """A minimal MCP client over stdio."""
+
+    def __init__(self, argv, env):
+        self.p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
+        self.n = 0
+        self.rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "bench", "version": "0"}})
+        self.send({"method": "notifications/initialized"})
+
+    def send(self, message):
+        self.p.stdin.write((json.dumps({"jsonrpc": "2.0", **message}) + "\n").encode())
+        self.p.stdin.flush()
+
+    def rpc(self, method, params):
+        self.n += 1
+        timer = threading.Timer(TIMEOUT_S, self.p.kill)
+        timer.start()
+        try:
+            self.send({"id": self.n, "method": method, "params": params})
+            while line := self.p.stdout.readline():
+                reply = json.loads(line)
+                if reply.get("id") == self.n:
+                    return reply
+        finally:
+            timer.cancel()
+        raise RuntimeError("MCP server closed")
+
+    def call(self, tool, **arguments):
+        params = {"name": tool, "arguments": arguments}
+        reply = self.rpc("tools/call", params)
+        result = reply.get("result", {})
+        content = result.get("content", [])
+        text = "\n".join(c["text"] for c in content if c.get("type") == "text") or json.dumps(reply.get("error", ""))
+        return Reply(text, len(json.dumps(params, separators=(",", ":"))), images=sum(c.get("type") == "image" for c in content),
+                     failed="error" in reply or bool(result.get("isError")))
+
+    def close(self):
+        self.p.stdin.close()
+        try:
+            self.p.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            self.p.kill()
+            self.p.wait()
+        self.p.stdout.close()
+
+
+class Tool:
+    name = mode = binary = ""
+    version_args = ["--version"]
+    persistent = False      # has a process of its own to restart for the cold runs
+    env = {}
+
+    def __init__(self, tools_dir, home):
+        self.bin = os.path.join(tools_dir, self.binary)
+        os.makedirs(home, exist_ok=True)
+        self.home = home
+        # An empty home per tool, so no setting, cache or account of the person leaks into a run.
+        self.environment = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": home, "TMPDIR": home + "/", "LANG": "en_US.UTF-8", **self.env}
+        self.ref = None
+
+    def cli(self, *args, stdin=""):
+        return run([self.bin, *map(str, args)], self.environment, stdin)
+
+    def version(self):
+        return self.cli(*self.version_args).text.strip().splitlines()[0]
+
+    def start(self, app, pid):
+        self.app, self.pid = app, pid
+
+    def stop(self): pass
+    def pids(self): return []
+    def aim(self, label): pass
+    def change(self): return self.read()
+
+
+class AgentDesktopCli(Tool):
+    name, mode, binary = "agent-desktop", "cli", "agent-desktop/agent-desktop"
+    version_args = ["version"]
+
+    def read(self): return self.cli("snapshot", "-i", "--compact", "--app", self.app)
+    def find(self, label): return self.cli("find", "--app", self.app, "--name", label, "--first")
+    def aim(self, label): self.ref = first(r"@s\w+:e\d+", self.find(label).text)
+    def press(self, label): return self.cli("click", self.ref)
+    def type(self, label, text): return self.cli("type", self.ref, text)
+    def value(self, label): return self.cli("get", self.ref, "--property", "value")
+
+
+class AgentDesktopMcp(Tool):
+    name, mode, binary, persistent = "agent-desktop", "mcp", "agent-desktop/agent-desktop", True
+    version_args = ["version"]
+
+    def start(self, app, pid):
+        super().start(app, pid)
+        self.mcp = Mcp([self.bin, "mcp"], self.environment)
+
+    def stop(self): self.mcp.close()
+    def pids(self): return [self.mcp.p.pid]
+    def read(self): return self.mcp.call("desktop_snapshot", app=self.app, interactive_only=True, compact=True)
+    def find(self, label): return self.mcp.call("desktop_find", app=self.app, name=label, first=True)
+    def aim(self, label): self.ref = first(r"@s\w+:e\d+", self.find(label).text)
+    def press(self, label): return self.mcp.call("desktop_click", ref_id=self.ref)
+    def type(self, label, text): return self.mcp.call("desktop_type", ref_id=self.ref, text=text)
+    def value(self, label): return self.mcp.call("desktop_get", ref_id=self.ref, property="value")
+
+
+class CuaDriver(Tool):
+    name, mode, binary, persistent = "cua-driver", "call", "cua-driver/cua-driver", True
+    env = {"CUA_TELEMETRY_ENABLED": "false", "CUA_DRIVER_RS_TELEMETRY_ENABLED": "false", "CUA_DRIVER_RS_UPDATE_CHECK": "false",
+           "CUA_DRIVER_FAST_PATH": "on"}
+    screenshot = False
+
+    def start(self, app, pid):
+        super().start(app, pid)
+        self.socket = os.path.join(self.home, "cua.sock")
+        # Embedded: use the grant of this terminal and never prompt.
+        self.daemon = subprocess.Popen([self.bin, "serve", "--embedded", "--no-permissions-gate", "--no-automation-prompts", "--no-overlay",
+                                        "--socket", self.socket], env=self.environment, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        until(lambda: os.path.exists(self.socket), "cua-driver socket")
+        self.connect()
+        self.window = int(first(r'window_id"?\D+(\d+)', self.call("list_windows", pid=pid).text, 1))
+
+    def connect(self): pass
+
+    def stop(self):
+        self.daemon.terminate()
+        self.daemon.wait()
+        if os.path.exists(self.socket): os.unlink(self.socket)
+
+    def pids(self): return [self.daemon.pid]
+    def call(self, tool, **arguments):
+        return self.cli("call", "--socket", self.socket, tool, json.dumps(arguments, separators=(",", ":")))
+
+    def state(self, **more):
+        reply = self.call("get_window_state", pid=self.pid, window_id=self.window, include_screenshot=self.screenshot, **more)
+        self.snapshot = first(r"\bs[0-9a-f]{8}\b", reply.text)
+        return reply
+
+    def read(self): return self.state()
+    def change(self): return self.state(since="latest")
+    def find(self, label): return self.state(query=label)
+    def aim(self, label):
+        row = first(r"\[(\d+)\][^\n]*" + re.escape(label), self.find(label).text, 1)
+        self.ref = f"{self.snapshot}:{row}"
+    def press(self, label): return self.call("click", element_token=self.ref)
+    def type(self, label, text): return self.call("type_text", element_token=self.ref, text=text)
+    def value(self, label): return self.find(label)
+
+
+class CuaDriverMcp(CuaDriver):
+    mode = "mcp"
+
+    def connect(self): self.mcp = Mcp([self.bin, "mcp", "--legacy-mcp", "--embedded", "--socket", self.socket], self.environment)
+    def stop(self):
+        self.mcp.close()
+        super().stop()
+    def pids(self): return [self.daemon.pid, self.mcp.p.pid]
+    def call(self, tool, **arguments): return self.mcp.call(tool, **arguments)
+
+
+class CuaDriverDefault(CuaDriverMcp):
+    mode, screenshot = "mcp, default with screenshot", True
+    env = {k: v for k, v in CuaDriver.env.items() if k != "CUA_DRIVER_FAST_PATH"}
+
+
+class Peekaboo(Tool):
+    name, mode, binary, persistent = "peekaboo", "daemon, tree only", "peekaboo/peekaboo-macos-arm64/peekaboo", True
+    see = ["--tree", "--no-screenshot"]
+
+    def start(self, app, pid):
+        super().start(app, pid)
+        self.socket = os.path.join(self.home, "pb.sock")
+        self.daemon = subprocess.Popen([self.bin, "daemon", "run", "--mode", "manual", "--bridge-socket", self.socket],
+                                       env=self.environment, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        until(lambda: os.path.exists(self.socket), "peekaboo socket")
+
+    def stop(self):
+        self.daemon.terminate()
+        self.daemon.wait()
+
+    def pids(self): return [self.daemon.pid]
+    def do(self, *args): return self.cli(*args, "--pid", self.pid, "--bridge-socket", self.socket)
+    def read(self): return self.do("see", *self.see)
+    # The tree cache lives 1.5 s, so a change needs a fresh read to be seen.
+    def change(self): return self.do("see", *self.see, "--fresh")
+    def find(self, label): return self.read()       # no search command: an agent reads the tree
+    def press(self, label): return self.do("click", label)
+    def type(self, label, text): return self.do("set-value", text, "--on", label)
+    def value(self, label): return self.change()
+
+
+class PeekabooDefault(Peekaboo):
+    mode, see = "daemon, default with screenshot", []
+
+
+class Axcli(Tool):
+    name, mode, binary = "axcli", "cli", "axcli/target/release/axcli"
+
+    def do(self, *args): return self.cli("--pid", self.pid, *args)
+    def read(self): return self.do("snapshot", "--simplify")
+    def find(self, label): return self.do("snapshot", f'text="{label}"', "--simplify")
+    def press(self, label): return self.do("click", f'AXButton[title="{label}"]', "--strategy", "ax")
+    def type(self, label, text): return self.do("input", f'AXTextField[desc="{label}"]', text)
+    def value(self, label): return self.do("get", "value", f'AXTextField[desc="{label}"]')
+
+
+class Axmd(Tool):
+    name, mode, binary = "axmd", "cli", "axmd/axmd-v0.1.0-macos-universal/axmd"
+
+    def version(self): return "0.1.0"               # it has no version flag, this is the release tag
+    def read(self): return self.cli(self.pid, "--text")
+    def change(self): return self.cli(self.pid, "--text", "--diff")
+    def find(self, label): return self.cli(self.pid, "--text", "--grep", label)
+    def aim(self, label): self.ref = first(r"(?m)^\s*(\d+) .*" + re.escape(label), self.cli(self.pid, "--grep", label).text, 1)
+    def press(self, label): return self.cli(self.pid, "--press", self.ref)
+    def type(self, label, text): return self.cli(self.pid, "--type", self.ref, text)
+    def value(self, label): return self.find(label)
+
+
+class Agentcursor(Tool):
+    name, mode, binary = "agentcursor", "cli", "agentcursor/rust/target/release/agentcursor"
+    env = {"AGENTCURSOR_CURSOR": "0"}
+
+    def read(self): return self.cli("read", "--app", self.pid)
+    def change(self): return self.cli("read", "--app", self.pid, "--changes")
+    def find(self, label): return self.cli("read", "--app", self.pid, "--find", label)
+    def press(self, label): return self.cli("click", "--app", self.pid, "--text", label)
+    def type(self, label, text): return self.cli("type", "--app", self.pid, "--into", label, "--text", text, "--fast")
+    def value(self, label): return self.find(label)
+
+
+class ComputerHarness(Tool):
+    name, mode, binary, persistent = "computer-harness", "daemon, no screenshot", "ch-venv/bin/computer-harness", True
+    shot = False
+
+    def __init__(self, tools_dir, home):
+        super().__init__(tools_dir, home)
+        self.environment.update(CH_RUNTIME_DIR=home, CH_TMP_DIR=home)
+
+    def version(self): return "0.1.0"               # from pyproject.toml, it has no version flag
+    def python(self, code): return self.cli(stdin=code)
+    def start(self, app, pid):
+        super().start(app, pid)
+        self.python("1")                            # the first call starts the daemon
+    def stop(self): self.cli("--restart")
+    def pids(self):
+        found = first(r'"pid": (\d+)', self.cli("--status").text, 1)
+        return [int(found)] if found else []
+    def read(self): return self.python(f'print(get_app_state({self.pid}, screenshot={self.shot})["text"])')
+    def find(self, label): return self.read()
+    def aim(self, label): self.ref = first(r"\[(\d+)\][^\n]*" + re.escape(label), self.read().text, 1)
+    def press(self, label): return self.python(f"click({self.pid}, {self.ref})")
+    def type(self, label, text): return self.python(f"set_value({self.pid}, {self.ref}, {text!r})")
+    def value(self, label): return self.read()
+
+
+class ComputerHarnessDefault(ComputerHarness):
+    mode, shot = "daemon, default with screenshot", True
+
+
+ALL = [AgentDesktopCli, AgentDesktopMcp, CuaDriver, CuaDriverMcp, CuaDriverDefault, Peekaboo, PeekabooDefault,
+       Axcli, Axmd, Agentcursor, ComputerHarness, ComputerHarnessDefault]
+
+
+def first(pattern, text, group=0):
+    found = re.search(pattern, text)
+    return found.group(group) if found else None
+
+
+def until(ready, what, seconds=10):
+    end = time.monotonic() + seconds
+    while not ready():
+        if time.monotonic() > end: raise RuntimeError(f"timeout: {what}")
+        time.sleep(0.005)
