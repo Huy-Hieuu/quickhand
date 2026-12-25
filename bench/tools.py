@@ -320,14 +320,23 @@ class ComputerHarnessDefault(ComputerHarness):
     mode, shot = "daemon, default with screenshot", True
 
 
-class Quickhand(Tool):
-    """Our engine, started from this shell so that it uses the same grant as every other tool here."""
-    name, mode, persistent = "quickhand", "cli", True
+class QuickhandReader(Tool):
+    name = "quickhand"
 
     def __init__(self, tools_dir, home):
         super().__init__(tools_dir, home)
         self.bin = os.path.join(BUILD, "Quickhand.app/Contents/MacOS/quickhand")
         self.environment["QUICKHAND_DIR"] = self.directory = os.path.join(home, "qh")
+
+    def ask(self, *args): return self.cli(*args)
+    def read(self): return self.ask("see", "--app", self.pid, "--all")
+    def change(self): return self.ask("see", "--app", self.pid)
+    def find(self, label): return self.ask("find", label, "--app", self.pid)
+
+
+class Quickhand(QuickhandReader):
+    """Our engine, started from this shell so that it uses the same grant as every other tool here."""
+    mode, persistent = "cli", True
 
     def scope(self, bundles):
         """What the person at the Mac would write: the only apps the engine may operate."""
@@ -344,10 +353,11 @@ class Quickhand(Tool):
         self.engine.wait()
 
     def pids(self): return [self.engine.pid]
-    def ask(self, *args): return self.cli(*args)
-    def read(self): return self.ask("see", "--app", self.pid, "--all")
-    def change(self): return self.ask("see", "--app", self.pid)
-    def find(self, label): return self.ask("find", label, "--app", self.pid)
+    def aim(self, label): self.ref = first(r"(?m)^(e\d+) (?:field|button) ", self.find(label).text, 1)
+    # Unlike the others these wait for the app to come to rest and answer with what changed.
+    def press(self, label): return self.ask("act", "press", self.ref)
+    def type(self, label, text): return self.ask("act", "type", self.ref, text)
+    def value(self, label): return self.ask("see", self.ref)
 
 
 class QuickhandSocket(Quickhand):
@@ -380,7 +390,7 @@ class QuickhandChanged(QuickhandSocket):
     env = {"QUICKHAND_CHANGED_ONLY": "1"}
 
 
-class QuickhandOneshot(Quickhand):
+class QuickhandOneshot(QuickhandReader):
     """The same reader in a fresh process per call, for falsifier X1."""
     mode, persistent = "one-shot reader, X1", False
 
@@ -389,10 +399,7 @@ class QuickhandOneshot(Quickhand):
         self.bin = os.path.join(BUILD, "release/oneshot")
 
     def version(self): return "0.1.0"
-    def start(self, app, pid): Tool.start(self, app, pid)
-    def stop(self): pass
-    def pids(self): return []
-    change = Quickhand.read
+    change = QuickhandReader.read
 
 
 ALL = [Quickhand, QuickhandSocket, QuickhandChanged, QuickhandOneshot, AgentDesktopCli, AgentDesktopMcp, CuaDriver, CuaDriverMcp, CuaDriverDefault, Peekaboo, PeekabooDefault,

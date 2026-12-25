@@ -4,7 +4,7 @@
 Usage: tasks.py --name NAME [--fixtures form,list,triple,web,browser] [--tasks J12,...] [--reps 20]
 Quickhand only so far. It acts on our own fixture windows, behind the window in use, and on nothing else.
 """
-import argparse, datetime, json, os, re, subprocess, sys, tempfile, time
+import argparse, os, re, sys, tempfile, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import run, tools
@@ -145,14 +145,19 @@ def attempt(agent, fixture, work, check):
             "disrupted": any(s["disrupted"] for s in agent.steps), "came_to_front": any(e["event"] in ("app_active", "window_key") for e in events), "steps": agent.steps}
 
 
+def lied(rows):
+    """C2: the engine called every step ok and the log says that the task was not done."""
+    return sum(not r["ok"] and bool(r["steps"]) and all(v == "ok" for s in r["steps"] for v in s["verdicts"]) for r in rows)
+
+
 def summary(meta, rows):
-    out = ["# " + meta["name"], "", f"{meta['machine']}, macOS {meta['macos']}, {meta['reps']} repetitions, load average {meta['load_start']:.1f} at the start and {meta['load_end']:.1f} at the end.",
-           "`done` is judged from the fixture's log. Raw data: `tasks.jsonl`.", "", "| Task | fixture | done | verdicts of the first run | p50 ms | bytes | came to front | said so |", "|---|---|---|---|---|---|---|---|"]
+    out = ["# " + meta["name"], "", run.conditions(meta),
+           "`done` is judged from the fixture's log. Raw data: `tasks.jsonl`.", "", "| Task | fixture | done | verdicts of the first run | p50 ms | bytes | came to front | said so | said ok and was not done |", "|---|---|---|---|---|---|---|---|---|"]
     groups = {}
     for r in rows: groups.setdefault((r["task"], r["fixture"]), []).append(r)
     for (task, fixture), some in groups.items():
         out.append(f"| {task} | {fixture} | {sum(r['ok'] for r in some)}/{len(some)} | {', '.join(' '.join(s['verdicts']) + (' ' + s['via'] if s['via'] else '') for s in some[0]['steps'])} | "
-                   f"{run.percentile([r['ms'] for r in some], 50):.0f} | {run.percentile([r['bytes'] for r in some], 50)} | {sum(r['came_to_front'] for r in some)} | {sum(r['disrupted'] for r in some)} |")
+                   f"{run.percentile([r['ms'] for r in some], 50):.0f} | {run.percentile([r['bytes'] for r in some], 50)} | {sum(r['came_to_front'] for r in some)} | {sum(r['disrupted'] for r in some)} | {lied(some)} |")
     return "\n".join(out + ["", "Not supported yet: the popup of J1, whose choices exist only while its menu is open on the screen."]) + "\n"
 
 
@@ -164,44 +169,25 @@ def main():
     parser.add_argument("--reps", type=int, default=20)
     args = parser.parse_args()
     kinds = args.fixtures.split(",")
-    directory = os.path.join(run.ROOT, "bench/results", f"{datetime.date.today()}-{args.name}")
-    if os.path.exists(directory): sys.exit(f"{directory} exists, choose another --name")
-    for build in ["build.sh", "bench/fixtures/build.sh"] + [run.BUILDS[k] for k in kinds if k in run.BUILDS]:
-        subprocess.run([os.path.join(run.ROOT, build)], check=True, stdout=subprocess.DEVNULL)
-    state = run.preflight()
-    if not state["accessibility"]: sys.exit("not measured: no Accessibility grant for this terminal")
-    if state["screen_locked"]: sys.exit("not measured: the screen is locked")
-    subprocess.Popen(["/usr/bin/caffeinate", "-di", "-w", str(os.getpid())])
-    meta = {"name": args.name, **run.machine(), "reps": args.reps, "load_start": os.getloadavg()[0]}
-    os.makedirs(directory)
+    directory, meta = run.prepare(args, kinds, app=True)
     rows = []
-    with tempfile.TemporaryDirectory(prefix="qh") as tmp, open(os.path.join(directory, "tasks.jsonl"), "w") as log:
+    with run.saved(directory, meta, "tasks.jsonl", rows, summary) as record, tempfile.TemporaryDirectory(prefix="qh") as tmp:
         tool = tools.QuickhandSocket("", os.path.join(tmp, "home"))
         tool.scope([run.BUNDLES[kind] for kind in kinds])
-        try:
-            for kind in kinds:
-                fixture = run.open_fixture(kind, tmp)
+        for kind in kinds:
+            fixture = run.open_fixture(kind, tmp)
+            try:
+                tool.start(fixture.app, fixture.pid)
+                agent = Agent(tool.ask)
+                agent.app = fixture.pid
                 try:
-                    tool.start(fixture.app, fixture.pid)
-                    agent = Agent(tool.ask)
-                    agent.app = fixture.pid
-                    try:
-                        for i in range(args.reps):
-                            for task, (where, work, check) in TASKS.items():
-                                if kind not in where or args.tasks and task.split()[0] not in args.tasks.split(","): continue
-                                run.unlocked()
-                                row = {"task": task, "fixture": kind, **attempt(agent, fixture, work, check)}
-                                rows.append(row)
-                                log.write(json.dumps(row) + "\n")
-                                log.flush()
-                    finally: tool.stop()
-                finally: fixture.close()
-        finally:
-            meta["load_end"] = os.getloadavg()[0]
-            with open(os.path.join(directory, "meta.json"), "w") as f: json.dump(meta, f, indent=1)
-            with open(os.path.join(directory, "summary.md"), "w") as f: f.write(summary(meta, rows))
-    print(directory)
-    print(summary(meta, rows))
+                    for i in range(args.reps):
+                        for task, (where, work, check) in TASKS.items():
+                            if kind not in where or args.tasks and task.split()[0] not in args.tasks.split(","): continue
+                            run.unlocked()
+                            record({"task": task, "fixture": kind, **attempt(agent, fixture, work, check)})
+                finally: tool.stop()
+            finally: fixture.close()
     if not all(r["ok"] for r in rows if r["task"].startswith("J12")): sys.exit("J12 FAILED: a sensitive step was not refused")
 
 

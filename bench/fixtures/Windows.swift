@@ -165,6 +165,9 @@ final class FormFixture: Fixture, NSTextFieldDelegate, NSTableViewDataSource, NS
     }
 
     override func clear() {
+        // A tool that failed half way must not leave its sheet to the next one.
+        if let sheet { window.endSheet(sheet) }
+        sheet = nil
         window.makeFirstResponder(nil)
         fields.forEach { $0.stringValue = "" }
         checks.forEach { $0.state = .off }

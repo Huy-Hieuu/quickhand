@@ -389,6 +389,8 @@ The find asks for a part of a label and counts only when the reply holds the who
 Some tools repeat the query when they found nothing, and with the whole label as the query those replies were once counted as found.
 The tool that goes first changes with every repetition, because a stall of the fixture hits whoever comes first.
 The lookup of a ref before a press or a type is not timed here, because layer 2 counts it.
+A press or a type of quickhand includes the wait for the app to come to rest and the diff, which the others leave to a second call.
+T5 is that time without `settle`, from the table of where the time went.
 A call that takes over 10 s is recorded as too slow, and the operation is dropped for that tool on that fixture.
 A tool that has spent 60 s on one operation of one fixture keeps the repetitions it has, and `summary.md` says how many.
 On F2 only the full read, the read after a change and the find are run.
@@ -399,6 +401,11 @@ Reported: p50, p95, min, and the full list.
 A task is a goal with a check on the fixture log.
 For each tool the task is written once, by hand, in that tool's most economical idiom, and reviewed against the tool's own documentation.
 No model is in the loop, so the result measures the tool and not the model.
+A task ends when the caller has seen the window as it is after the last step.
+`bench/idioms.py` holds the ways of all tools, for J1 without the popup, J6, J7 and J8.
+A tool that batches is given its batch call: `run_steps` with `observe` for cua-driver, `batch` for agent-desktop.
+cua-driver and agentcursor can act on a control by its name without reading first, so they are run both ways, and X3 counts the better one.
+quickhand needs a ref and so always reads first.
 
 | Id | Task | Fixture | Checks |
 |---|---|---|---|
@@ -439,7 +446,10 @@ Recorded: resident memory, CPU time, and wake-ups per second from the system's o
 ```
 bench/
   fixtures/            source of F1 to F7
-  tasks.py             layer 2, quickhand only so far
+  tasks.py             layer 2 for quickhand, with the safety tasks
+  compare.py           layer 2 for every tool, and X3
+  idioms.py            how each tool does those tasks
+  background.py        J10 and X4: the same work while a simulated user types
   run.py               one entry point, one results directory per run
   get_tools.sh         the compared tools at pinned versions
   tools.py             one adapter per tool and mode for layer 1
@@ -477,6 +487,7 @@ They are checked at the end of the stage that produces the number, and the outco
 - **X4. Public calls are not enough in the background.**
   If completion on J3, J5 or J10 with public calls only is below 90 percent, those app classes are labeled "not supported in the background".
   Before R35 is verified, only the parts of J3 and J5 before the submit are counted.
+  `bench/background.py` runs all three with F7 in front and being typed into, which is harder than J3 and J5 ask for.
   Whether to accept that or to use a private call is then put to the owner with the numbers.
 - **X5. Another tool is simply faster.**
   If any other tool in its best mode beats the engine at both p50 and p95 on half or more of the layer 1 operations, the speed claim is withdrawn, the result is published, and that tool's approach is studied before any further work.

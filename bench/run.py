@@ -8,7 +8,7 @@ A call that takes longer than --limit seconds is recorded as too slow and that o
 --budget is the total time one tool may spend on one operation of one fixture. After it the tool keeps the repetitions it has.
 Completion is judged from the fixture's own log for actions, and from the text the fixture is known to show for reads.
 """
-import argparse, ctypes, datetime, glob, http.server, json, os, platform, queue, re, signal, subprocess, sys, tempfile, threading, time
+import argparse, contextlib, ctypes, datetime, glob, http.server, json, os, platform, queue, re, signal, subprocess, sys, tempfile, threading, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import tools
@@ -17,7 +17,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEXT = "ABCDEFGHIJ0123456789"
 OPS = {"form": ["read", "change", "find", "press", "type", "value"], "list": ["read", "change", "find"]}
 OPS["web"] = OPS["browser"] = OPS["form"]
-APPS = {"form": "QHForm", "list": "QHList", "web": "QHWeb", "browser": "QHBrowser", "triple": "QHTriple"}
+APPS = {"form": "QHForm", "list": "QHList", "web": "QHWeb", "browser": "QHBrowser", "triple": "QHTriple", "user": "QHUser"}
 BUILDS = {"web": "bench/fixtures/web/build.sh", "browser": "bench/fixtures/browser.sh"}
 BUNDLES = {k: "dev.quickhand.fixture." + k for k in APPS}
 # What to look for, and the label it is part of. A tool that finds nothing often repeats the query, which must not count as found.
@@ -29,22 +29,15 @@ def fixture_binary(app):
     return os.path.join(ROOT, ".build/fixtures", app + ".app", "Contents/MacOS", app)
 
 
-class Fixture:
-    def __init__(self, kind, directory):
-        self.app = APPS[kind]
-        self.path = os.path.join(directory, kind + ".jsonl")
-        open(self.path, "w").close()
+class Log:
+    """The events a fixture wrote."""
+    def __init__(self, path):
+        self.path, self.offset = path, 0
+        open(path, "w").close()
+
+    def all(self):
         self.offset = 0
-        self.count = 0
-        self.launch(directory)
-
-    def launch(self, directory):
-        # -g: the window opens behind the person's own, -n: never reuse a running copy.
-        subprocess.run(["open", "-g", "-n", os.path.join(ROOT, ".build/fixtures", self.app + ".app"), "--args", "--log", self.path], check=True)
-        self.pid = self.wait("ready")["pid"]
-
-    def tell(self, order):
-        os.kill(self.pid, {"change": signal.SIGUSR1, "reset": signal.SIGUSR2, "vary": signal.SIGWINCH}[order])
+        return self.events()
 
     def events(self):
         with open(self.path, "rb") as f:
@@ -61,6 +54,24 @@ class Fixture:
             return found
         tools.until(ready, "fixture event " + name, seconds)
         return found[-1]
+
+
+class Fixture(Log):
+    behind = True
+
+    def __init__(self, kind, directory):
+        super().__init__(os.path.join(directory, kind + ".jsonl"))
+        self.app = APPS[kind]
+        self.count = 0
+        self.launch(directory)
+
+    def launch(self, directory):
+        # -g: the window opens behind the person's own, -n: never reuse a running copy.
+        subprocess.run(["open", *(["-g"] if self.behind else []), "-n", os.path.join(ROOT, ".build/fixtures", self.app + ".app"), "--args", "--log", self.path], check=True)
+        self.pid = self.wait("ready")["pid"]
+
+    def tell(self, order):
+        os.kill(self.pid, {"change": signal.SIGUSR1, "reset": signal.SIGUSR2, "vary": signal.SIGWINCH}[order])
 
     def change(self):
         self.tell("change")
@@ -366,7 +377,7 @@ def bench(adapters, fixture, kind, args, record, not_measured, ops=OPS):
                 turn_of = i % max(1, len(live))      # nobody is always first, where a stall of the fixture hits
                 for tool in live[turn_of:] + live[:turn_of]:
                     key = (tool, op)
-                    if key in dropped or not hasattr(tool, op): continue      # quickhand cannot act yet
+                    if key in dropped or not hasattr(tool, op): continue
                     row, seconds = turn(tool, op)
                     spent[key] = spent.get(key, 0) + seconds
                     if i >= args.warmup or row.get("too_slow"):
@@ -404,6 +415,44 @@ def preflight():
     return json.loads(subprocess.run([fixture_binary("QHForm"), "preflight"], check=True, capture_output=True, text=True).stdout)
 
 
+def prepare(args, kinds, app=False, products=()):
+    """Builds what a runner other than this one needs, and ends when nothing can be measured. Returns the results directory and the start of meta.json."""
+    directory = os.path.join(ROOT, "bench/results", f"{datetime.date.today()}-{args.name}")
+    if os.path.exists(directory): sys.exit(f"{directory} exists, choose another --name")
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit("stopped"))
+    for build in ["bench/fixtures/build.sh"] + ["build.sh"] * app + [BUILDS[k] for k in kinds if k in BUILDS]:
+        subprocess.run([os.path.join(ROOT, build)], check=True, stdout=subprocess.DEVNULL)
+    for p in products: subprocess.run(["swift", "build", "--package-path", ROOT, "-c", "release", "--product", p], check=True, stdout=subprocess.DEVNULL)
+    state = preflight()
+    if not state["accessibility"]: sys.exit("not measured: no Accessibility grant for this terminal")
+    if state["screen_locked"]: sys.exit("not measured: the screen is locked")
+    subprocess.Popen(["/usr/bin/caffeinate", "-di", "-w", str(os.getpid())])
+    return directory, {**machine(), "name": args.name, "reps": args.reps, "load_start": os.getloadavg()[0], "preflight": state, "not_measured": []}
+
+
+def conditions(meta):
+    return f"{meta['machine']}, macOS {meta['macos']}, {meta['reps']} repetitions, load average {meta['load_start']:.1f} at the start and {meta['load_end']:.1f} at the end."
+
+
+@contextlib.contextmanager
+def saved(directory, meta, name, rows, summary):
+    """Gives a function that keeps one row, in memory and at once on disk. The summary is written however the run ends."""
+    os.makedirs(directory)
+    def record(row):
+        rows.append(row)
+        log.write(json.dumps(row) + "\n")
+        log.flush()
+    try:
+        with open(os.path.join(directory, name), "w") as log: yield record
+    finally:
+        meta["load_end"] = os.getloadavg()[0]
+        with open(os.path.join(directory, "meta.json"), "w") as f: json.dump(meta, f, indent=1)
+        text = summary(meta, rows)
+        with open(os.path.join(directory, "summary.md"), "w") as f: f.write(text)
+        print(directory)
+        print(text)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--tools-dir", default=os.path.join(ROOT, ".build/tools"), help="where bench/get_tools.sh put them")
@@ -438,6 +487,7 @@ def main():
         for i, cls in enumerate(tools.ALL):
             if args.tools and cls.name not in args.tools.split(","): continue
             tool = cls(args.tools_dir, os.path.join(tmp, f"home{i}"))
+            if hasattr(tool, "scope"): tool.scope([BUNDLES[k] for k in args.fixtures.split(",")])
             if args.read_only: tool.press = tool.type = refuse
             if not os.path.exists(tool.bin): not_measured.append(f"{cls.name} ({cls.mode}): not installed")
             elif "with screenshot" in cls.mode and args.read_only:
