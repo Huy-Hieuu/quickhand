@@ -10,6 +10,8 @@ public struct Picture: Codable, Equatable {
     /// The longer side in pixels, and the bytes. In base64 it stays far below the longest message of the socket.
     static let longest = 1280.0, heaviest = 300_000
 
+    init(data: Data, mime: String, width: Int, height: Int) { self.data = data; self.mime = mime; self.width = width; self.height = height }
+
     /// All frames in points on the screen. `image` shows `window` and nothing else.
     init(_ image: CGImage, of window: CGRect, showing region: CGRect, covering secrets: [CGRect]) throws {
         let region = region.intersection(window)

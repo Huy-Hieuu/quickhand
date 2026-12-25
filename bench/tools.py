@@ -3,7 +3,7 @@
 An adapter answers six operations: read, change (read again after one change), find, press, type, value.
 A method returns a Reply. `aim` runs untimed before press, type and value, for tools whose refs die with the next read.
 """
-import json, os, re, socket, subprocess, tempfile, threading, time
+import base64, json, os, re, socket, subprocess, tempfile, threading, time
 from dataclasses import dataclass
 
 limit = 10      # seconds one call may take, set by run.py
@@ -22,6 +22,7 @@ class Reply:
     cpu_ms: float = 0      # one-shot processes only, daemons are sampled by the runner
     rss_kb: int = 0
     failed: bool = False
+    image: bytes = None    # one that came inside the reply
     times: dict = None      # where the engine's time went, quickhand over a kept connection only
 
 
@@ -80,7 +81,8 @@ class Mcp:
         result = reply.get("result", {})
         content = result.get("content", [])
         text = "\n".join(c["text"] for c in content if c.get("type") == "text") or json.dumps(reply.get("error", ""))
-        return Reply(text, len(json.dumps(params, separators=(",", ":"))), images=sum(c.get("type") == "image" for c in content),
+        images = [c["data"] for c in content if c.get("type") == "image"]
+        return Reply(text, len(json.dumps(params, separators=(",", ":"))), images=len(images), image=base64.b64decode(images[0]) if images else None,
                      failed="error" in reply or bool(result.get("isError")))
 
     def close(self):
