@@ -27,7 +27,7 @@ What exists today:
 
 - `docs/research.md`: how nine existing projects work, read from their source, and what could be measured so far.
 - `docs/design.md`: the architecture, each decision with its reason, its cost and what would reverse it.
-- `docs/speed.md`: where the time of a read goes, and why a full read cannot be 3 times faster than the best other tool.
+- `docs/speed.md`: where the time of a read goes, and how close a read is to the least it can cost.
 - `docs/spec.md`: the interface, the target numbers, the benchmark plan and the results that would prove the design wrong.
 - `Sources/`: the engine and the client. `./test.sh` runs every test, with no permission needed.
 - `bench/`: two small measurement scripts and their raw results.

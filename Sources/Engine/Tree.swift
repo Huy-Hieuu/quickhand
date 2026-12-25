@@ -29,12 +29,39 @@ public enum Value: Equatable {
     case number(Double)
 }
 
+/// What to ask for together with the facts, to save a round trip each.
+public struct Ahead: OptionSet {
+    public let rawValue: Int
+    public init(rawValue: Int) { self.rawValue = rawValue }
+    public static let value = Ahead(rawValue: 1), children = Ahead(rawValue: 2)
+
+    /// What may be asked for before the role is known for sure, going by an earlier role.
+    /// Never the value of an element that takes text, because it may be secure by now (R14).
+    /// Never the children of a list, because that would be every row and not only the visible ones.
+    static func allowed(_ role: String) -> Ahead {
+        switch role {
+        case "AXTextField", "AXTextArea", "AXComboBox", "AXSearchField": .children
+        case "AXTable", "AXOutline", "AXList", "AXGrid": .value
+        default: [.value, .children]
+        }
+    }
+}
+
+/// The answers to `Ahead`. Nil means not asked, so the caller asks.
+public struct Early<Handle> {
+    public var value: Value??
+    public var children: (shown: [Handle], total: Int)?
+    public init() {}
+}
+
 /// The app side of a read. The live one calls the Accessibility API, the tests use a tree in memory.
 public protocol Tree {
     associatedtype Handle: Hashable
     /// Calls that got no answer in time, so a walk can say that it may have missed something (R15).
     var timeouts: Int { get }
     func look(_ handle: Handle) -> Look
+    /// The same look, with more asked in the same call.
+    func look(_ handle: Handle, _ ahead: Ahead) -> (Look, Early<Handle>)
     func value(_ handle: Handle) -> Value?
     /// The text of the element that labels this one, for a control that has no label itself. Empty when there is none.
     func label(for handle: Handle) -> String

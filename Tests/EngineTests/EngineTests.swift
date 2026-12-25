@@ -26,6 +26,22 @@ final class FakeTree: Tree {
         if silent { return .noAnswer }
         return nodes[h].map { .alive($0.facts) } ?? .dead
     }
+    /// Off, it answers the facts only, and the reader has to ask for the rest one by one.
+    var batches = true, rowsAhead = 0
+    func look(_ h: Int, _ ahead: Ahead) -> (Look, Early<Int>) {
+        let look = look(h)
+        var early = Early<Int>()
+        guard batches, case .alive(let facts) = look else { return (look, early) }
+        if ahead.contains(.value) {
+            if facts.subrole == "AXSecureTextField" { secureReads += 1 }
+            early.value = .some(nodes[h]!.value)
+        }
+        if ahead.contains(.children) {
+            if facts.role == "AXTable" { rowsAhead += 1 }
+            early.children = (nodes[h]!.children, nodes[h]!.total ?? nodes[h]!.children.count)
+        }
+        return (look, early)
+    }
     func value(_ h: Int) -> Value? {
         calls += 1
         if nodes[h]?.facts.subrole == "AXSecureTextField" { secureReads += 1 }
@@ -129,6 +145,42 @@ func stable(_ s: String) -> String { s.replacing(#/, \d+ ms\)/#, with: ")") }
     - e7
     (2 changed, 1 added, 1 removed, 8 elements, 238 rows not shown)
     """)
+}
+
+/// One call per element where possible, and never a different reply because of it.
+@Test func aBatchedReadSaysTheSame() {
+    var replies: [[String]] = [], calls: [[Int]] = []
+    for batches in [false, true] {
+        let i = Invoice(), t = i.t, r = Reader(t)
+        t.batches = batches
+        let box = t.nodes[i.window]!.children[1], paid = t.nodes[box]!.children[1]
+        let steps: [() -> Void] = [
+            {}, {},
+            { t.nodes[i.amount]!.value = .text("12.50"); t.nodes[paid]!.value = .number(1) },
+            { t.nodes[i.list]!.children[0] = row(t, "Stapler", "1") },
+            { t.nodes[box]!.children.append(text(t, "Saved")) },
+            // The visible text turned into a password, which an element that takes text may do at any time.
+            { t.nodes[i.amount]!.facts.subrole = "AXSecureTextField" },
+            { t.nodes[box]!.children.removeLast(); t.nodes[paid]!.value = nil },
+            {},
+        ]
+        var some: [String] = [], cost: [Int] = []
+        for step in steps {
+            step()
+            t.calls = 0
+            some.append(stable(block(r.read(window: i.window))))
+            cost.append(t.calls)
+        }
+        #expect(t.secureReads == 0)
+        #expect(t.rowsAhead == 0)
+        replies.append(some)
+        calls.append(cost)
+    }
+    #expect(replies[0] == replies[1])
+    // 19 elements. Left over: the table's rows and the value of Amount.
+    #expect(calls[0][1] == 35)
+    #expect(calls[1][1] == 21)
+    #expect(calls[1][0] < calls[0][0])
 }
 
 @Test func offScreenIsNotEntered() {
