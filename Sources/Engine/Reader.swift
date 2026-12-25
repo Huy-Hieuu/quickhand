@@ -60,11 +60,12 @@ public final class Reader<T: Tree> {
 
     // MARK: Reading
 
-    public func read(window: T.Handle, budget: Budget = Budget()) -> Reading {
+    /// Reads a whole window, or only what is inside `from`.
+    public func read(window: T.Handle, from: T.Handle? = nil, budget: Budget = Budget()) -> Reading {
         let start = DispatchTime.now().uptimeNanoseconds
         walks += 1
         var walk = Walk(deadline: start + UInt64(budget.seconds * 1e9), nodes: budget.nodes)
-        visit(window, 0, nil, 0, &walk)
+        visit(from ?? window, 0, nil, 0, &walk)
         bind(&walk, window)
         walk.reading.milliseconds = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6
         return walk.reading
@@ -192,6 +193,17 @@ public final class Reader<T: Tree> {
     }
 
     // MARK: Refs
+
+    /// The line of a window itself, for a list of windows. Nil when it did not answer.
+    func name(window: T.Handle) -> Line? {
+        guard case .alive(let facts) = tree.look(window), let kind = Kind(facts) else { return nil }
+        var walk = Walk(deadline: .max, nodes: 0)
+        emit(Line(kind: kind, label: facts.title.isEmpty ? facts.description : facts.title), window, facts, 0, &walk)
+        bind(&walk, window)
+        return walk.reading.lines[0]
+    }
+
+    var windows: Set<T.Handle> { Set(entries.values.map(\.window)) }
 
     /// Gives every line the ref its handle has, or a new one.
     /// A rebuilt element is a new handle and gets a new ref: moving the old ref to a lookalike would let a later action hit it unseen.

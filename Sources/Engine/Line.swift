@@ -8,7 +8,7 @@ enum Kind: String {
         switch facts.role {
         case "AXWindow": self = .window
         case "AXSheet", "AXDrawer": self = .sheet
-        case "AXTable", "AXOutline", "AXList", "AXBrowser", "AXGrid": self = .list
+        case "AXTable", "AXOutline", "AXList", "AXGrid": self = .list
         case "AXRow": self = .row
         case "AXTabGroup": self = .tabs
         case "AXToolbar": self = .toolbar
@@ -28,7 +28,7 @@ enum Kind: String {
         case "AXMenu": self = .menu
         case "AXMenuItem": self = .menuitem
         case "AXProgressIndicator": self = .progress
-        case "AXGroup", "AXWebArea", "AXSplitGroup", "AXScrollArea", "AXCell", "AXLayoutArea": self = .group
+        case "AXGroup", "AXWebArea", "AXSplitGroup", "AXScrollArea", "AXCell", "AXLayoutArea", "AXBrowser": self = .group
         default: return nil
         }
     }

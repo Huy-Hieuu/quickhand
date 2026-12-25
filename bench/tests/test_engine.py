@@ -1,0 +1,125 @@
+"""The engine process, its socket and the CLI client, as far as they work without the Accessibility permission."""
+import json, os, shutil, socket, subprocess, tempfile, threading, time, unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
+class Engine(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        subprocess.run([ROOT + "/build.sh"], check=True, stdout=subprocess.DEVNULL)
+        cls.app = ROOT + "/.build/Quickhand.app"
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="qh", dir="/tmp")
+        self.env = {**os.environ, "QUICKHAND_DIR": self.dir}
+        # A bare copy outside the bundle, so no test starts an engine by accident.
+        self.bin = self.dir + "/quickhand"
+        shutil.copy(self.app + "/Contents/MacOS/quickhand", self.bin)
+        self.engines = []
+
+    def tearDown(self):
+        for e in self.engines:
+            e.kill()
+            e.wait()
+        shutil.rmtree(self.dir)
+
+    def run_client(self, *args, binary=None):
+        return subprocess.run([binary or self.bin, *args], env=self.env, capture_output=True, text=True, timeout=20)
+
+    def serve(self):
+        e = subprocess.Popen([self.bin, "serve"], env=self.env, stderr=subprocess.DEVNULL)
+        self.engines.append(e)
+        for _ in range(500):
+            if self.connect(): return e
+            time.sleep(0.01)
+        self.fail("no engine")
+
+    def connect(self):
+        s = socket.socket(socket.AF_UNIX)
+        s.settimeout(10)
+        try: s.connect(self.dir + "/engine.sock")
+        except OSError:
+            s.close()
+            return None
+        self.addCleanup(s.close)
+        return s
+
+    def ask(self, s, *args):
+        s.sendall(json.dumps({"client": "t", "args": args}).encode() + b"\n")
+        return json.loads(s.makefile().readline())
+
+    def test_client_without_engine_runs_nothing_itself(self):
+        r = self.run_client("apps")
+        self.assertEqual((r.returncode, r.stdout), (1, ""))
+        self.assertIn("no engine is running", r.stderr)
+
+    def test_requests(self):
+        self.serve()
+        r = self.run_client("apps")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        r = self.run_client("act", "press")
+        self.assertEqual((r.returncode, r.stderr.split()[0]), (1, "bad_request"))
+        s = self.connect()
+        self.assertTrue(self.ask(s, "apps")["ok"])
+        self.assertFalse(self.ask(s, "see", "--app", "no such app")["ok"])
+        self.assertEqual(self.run_client("stop").stdout, "stopped\n")
+        self.engines[0].wait(5)
+        self.assertFalse(os.path.exists(self.dir + "/engine.sock"))
+
+    def test_modes_and_one_engine(self):
+        self.serve()
+        self.assertEqual(os.stat(self.dir + "/engine.sock").st_mode & 0o077, 0)
+        second = self.run_client("serve")
+        self.assertIn("already running", second.stderr)
+        self.assertTrue(self.ask(self.connect(), "apps")["ok"])
+
+    def test_open_directory_is_refused(self):
+        os.chmod(self.dir, 0o755)
+        self.assertIn("mode 0700", self.run_client("apps").stderr)
+        self.assertIn("mode 0700", self.run_client("serve").stderr)
+        os.chmod(self.dir, 0o700)
+
+    def test_a_crash_leaves_no_block(self):
+        self.serve().kill()
+        self.engines[0].wait()
+        self.assertTrue(os.path.exists(self.dir + "/engine.sock"))
+        self.serve()
+        self.assertEqual(self.run_client("apps").returncode, 0)
+
+    def test_bad_peers_do_not_stop_the_engine(self):
+        self.serve()
+        silent = self.connect()
+        junk = self.connect()
+        junk.sendall(b"junk\n")
+        self.assertIn(b"bad_request", junk.recv(1000))
+        endless = self.connect()
+        try:
+            for _ in range(40): endless.sendall(b"x" * 65536)
+        except OSError: pass
+        # Clients that leave before the answer: writing to them must not end the engine.
+        for _ in range(100):
+            gone = self.connect()
+            gone.sendall(b'{"client":"t","args":["nope"]}\n')
+            gone.close()
+        self.assertIsNone(self.engines[0].poll())
+        replies = []
+        threads = [threading.Thread(target=lambda: replies.append(self.ask(self.connect(), "apps")["ok"])) for _ in range(20)]
+        for t in threads: t.start()
+        for t in threads: t.join()
+        self.assertEqual(replies, [True] * 20)
+        silent.close()
+
+    def test_the_bundle_starts_its_engine_through_the_launcher(self):
+        binary = self.app + "/Contents/MacOS/quickhand"
+        first = self.run_client("apps", binary=binary)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        pids = subprocess.run(["lsof", "-t", self.dir + "/engine.lock"], capture_output=True, text=True).stdout.split()
+        self.assertEqual(len(pids), 1)
+        parent = subprocess.run(["ps", "-o", "ppid=", "-p", pids[0]], capture_output=True, text=True).stdout.strip()
+        self.assertEqual(parent, "1")
+        self.assertEqual(self.run_client("stop", binary=binary).stdout, "stopped\n")
+
+
+if __name__ == "__main__":
+    unittest.main()

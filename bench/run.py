@@ -168,12 +168,15 @@ def bench(adapters, fixture, kind, args, record, not_measured):
         try:
             tool.start(fixture.app, fixture.pid)
             live.append(tool)
+            missing = [op for op in OPS[kind] if not hasattr(tool, op)]
+            if missing: not_measured.append(f"{tool.name} ({tool.mode}) on {kind}: cannot do {', '.join(missing)} yet")
         except Exception as error:
             not_measured.append(f"{tool.name} ({tool.mode}) on {kind}: did not start, {error}")
     try:
         for i in range(args.warmup + args.reps):
             for op in OPS[kind]:
                 for tool in live:
+                    if not hasattr(tool, op): continue      # quickhand cannot act yet
                     row = attempt(tool, fixture, kind, op)
                     if i >= args.warmup: record(tool, kind, op, "warm", row)
         for _ in range(args.cold):
@@ -201,7 +204,9 @@ def main():
     parser.add_argument("--warmup", type=int, default=10)
     parser.add_argument("--cold", type=int, default=20)
     args = parser.parse_args()
-    subprocess.run([os.path.join(ROOT, "bench/fixtures/build.sh")], check=True, stdout=subprocess.DEVNULL)
+    for build in (["bench/fixtures/build.sh"], ["build.sh"], ["swift", "build", "--package-path", ROOT, "-c", "release", "--product", "oneshot"]):
+        if build[0] != "swift": build = [os.path.join(ROOT, build[0])]
+        subprocess.run(build, check=True, stdout=subprocess.DEVNULL)
     state = preflight()
     # Checked before any tool starts: some tools raise a system prompt when the grant is missing.
     if not state["accessibility"]: sys.exit("not measured: no Accessibility grant for this terminal")

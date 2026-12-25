@@ -3,10 +3,11 @@
 An adapter answers six operations: read, change (read again after one change), find, press, type, value.
 A method returns a Reply. `aim` runs untimed before press, type and value, for tools whose refs die with the next read.
 """
-import json, os, re, subprocess, tempfile, threading, time
+import json, os, re, socket, subprocess, tempfile, threading, time
 from dataclasses import dataclass
 
 TIMEOUT_S = 30
+BUILD = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".build")
 
 
 @dataclass
@@ -296,7 +297,70 @@ class ComputerHarnessDefault(ComputerHarness):
     mode, shot = "daemon, default with screenshot", True
 
 
-ALL = [AgentDesktopCli, AgentDesktopMcp, CuaDriver, CuaDriverMcp, CuaDriverDefault, Peekaboo, PeekabooDefault,
+class Quickhand(Tool):
+    """Our engine, started from this shell so that it uses the same grant as every other tool here. Reads only so far."""
+    name, mode, persistent = "quickhand", "cli", True
+
+    def __init__(self, tools_dir, home):
+        super().__init__(tools_dir, home)
+        self.bin = os.path.join(BUILD, "Quickhand.app/Contents/MacOS/quickhand")
+        self.environment["QUICKHAND_DIR"] = self.directory = os.path.join(home, "qh")
+
+    def start(self, app, pid):
+        super().start(app, pid)
+        self.engine = subprocess.Popen([self.bin, "serve"], env=self.environment, stderr=subprocess.DEVNULL)
+        until(lambda: self.cli("apps").text.startswith("app "), "quickhand engine")
+
+    def stop(self):
+        self.engine.terminate()
+        self.engine.wait()
+
+    def pids(self): return [self.engine.pid]
+    def ask(self, *args): return self.cli(*args)
+    def read(self): return self.ask("see", "--app", self.pid, "--all")
+    def change(self): return self.ask("see", "--app", self.pid)
+    def find(self, label): return self.ask("find", label, "--app", self.pid)
+
+
+class QuickhandSocket(Quickhand):
+    """One kept connection, which is what an MCP client will have."""
+    mode = "kept connection"
+
+    def start(self, app, pid):
+        super().start(app, pid)
+        self.connection = socket.socket(socket.AF_UNIX)
+        self.connection.settimeout(TIMEOUT_S)
+        self.connection.connect(self.directory + "/engine.sock")
+        self.replies = self.connection.makefile()
+
+    def stop(self):
+        self.replies.close()
+        self.connection.close()
+        super().stop()
+
+    def ask(self, *args):
+        args = [str(a) for a in args]
+        self.connection.sendall(json.dumps({"client": "bench", "args": args}).encode() + b"\n")
+        reply = json.loads(self.replies.readline())
+        return Reply(reply["text"], len(" ".join(args).encode()), failed=not reply["ok"])
+
+
+class QuickhandOneshot(Quickhand):
+    """The same reader in a fresh process per call, for falsifier X1."""
+    mode, persistent = "one-shot reader, X1", False
+
+    def __init__(self, tools_dir, home):
+        super().__init__(tools_dir, home)
+        self.bin = os.path.join(BUILD, "release/oneshot")
+
+    def version(self): return "0.1.0"
+    def start(self, app, pid): Tool.start(self, app, pid)
+    def stop(self): pass
+    def pids(self): return []
+    change = Quickhand.read
+
+
+ALL = [Quickhand, QuickhandSocket, QuickhandOneshot, AgentDesktopCli, AgentDesktopMcp, CuaDriver, CuaDriverMcp, CuaDriverDefault, Peekaboo, PeekabooDefault,
        Axcli, Axmd, Agentcursor, ComputerHarness, ComputerHarnessDefault]
 
 
