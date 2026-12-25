@@ -175,7 +175,7 @@ def summary(meta, rows):
                           f"{mid('images')} | {mid('cpu_ms'):.1f} | {max(r['rss_kb'] for r in good) / 1024:.0f} | "
                           f"{sum(r.get('activated', False) for r in all_rows)} |"))
         out += [line for _, line in sorted(lines)]
-    out += ["", "## Not measured", ""] + [f"- {n}" for n in meta["not_measured"] or ["Nothing was left out."]]
+    out += ["", "## Not measured, and notes", ""] + [f"- {n}" for n in meta["not_measured"] or ["Nothing was left out."]]
     return "\n".join(out) + "\n"
 
 

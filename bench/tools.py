@@ -217,7 +217,7 @@ class CuaDriverDefault(CuaDriverMcp):
 
 
 class Peekaboo(Tool):
-    name, mode, binary, persistent = "peekaboo", "daemon, tree only", "peekaboo/peekaboo-macos-arm64/peekaboo", True
+    name, mode, binary, persistent = "peekaboo", "tree only, no --bridge-socket", "peekaboo/peekaboo-macos-arm64/peekaboo", True
     see = ["--tree", "--no-screenshot"]
 
     def start(self, app, pid):
@@ -229,12 +229,15 @@ class Peekaboo(Tool):
         # A client that finds the daemon wanting reads the tree in its own process instead, and only the log says so.
         # Asked about this process, which has no window, so the answer is quick and no app is read.
         host = first(r"Runtime host: (.*)", self.cli("see", "--tree", "--no-screenshot", "--verbose", "--pid", os.getpid()).text, 1)
-        if host and host.startswith("local"): self.note = "ran without its daemon: " + host
+        self.note = "answered by " + (host or "an unknown host")
 
     def stop(self):
         self.daemon.terminate()
         self.daemon.wait()
+        # A client that turned this daemon down may have started another one on the same path.
+        subprocess.run(["/usr/bin/pkill", "-f", re.escape(self.socket)])
 
+    # shortcut: CPU and memory of a daemon the client started by itself are not counted.
     def pids(self): return [self.daemon.pid]
     # Not --bridge-socket: with it the client refuses outright when the daemon lacks anything it wants.
     def do(self, *args): return self.cli(*args, "--pid", self.pid)
@@ -248,7 +251,7 @@ class Peekaboo(Tool):
 
 
 class PeekabooDefault(Peekaboo):
-    mode, see = "daemon, default with screenshot", []
+    mode, see = "default with screenshot, no --bridge-socket", []
 
 
 class Axcli(Tool):

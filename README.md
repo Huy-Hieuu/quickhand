@@ -74,6 +74,8 @@ The harness opens and closes the fixture windows by itself, behind the window yo
 To see them on their own: `open -g .build/fixtures/QHForm.app` and `open -g .build/fixtures/QHList.app`.
 
 Results land in `bench/results/<date>-<name>/`: `summary.md` has the tables, `ops.jsonl` one line per repetition, and `meta.json` the versions and everything that was not measured.
+The tools take turns within every repetition, so a busy moment hits all of them.
+Compare numbers only within one run, never with numbers saved from another.
 Rows are written as they happen, so a killed run keeps them.
 A failed row carries the start of what the tool answered.
 A call over 10 s is recorded as too slow and that operation is dropped for that tool (`--limit`).
