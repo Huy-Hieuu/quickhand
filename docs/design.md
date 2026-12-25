@@ -123,7 +123,8 @@ MCP calls reuse one connection and pay no start.
 - Children whose frame lies outside the window or outside their scroll area are not entered.
   Tables, outlines and lists are read through their visible rows.
 - Every walk has a time budget and a node budget, and says so in its last line when it stopped early.
-- A messaging timeout is set once for the engine, 250 ms for reads.
+- A messaging timeout is set once for the engine, as long as the time budget of a walk (3 s).
+  It was 250 ms, and a busy app that stalled for a moment made reads and finds fail that other tools simply waited out.
   Set per app it would only hold for that one element and not for its windows and controls.
   Writes will set a longer one.
 

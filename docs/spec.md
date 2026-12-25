@@ -91,6 +91,7 @@ The format is defined in `design.md`, D8.
   `--all` returns the full block.
   A diff with no change is one line.
 - **R17.** `find` returns at most 8 lines, best match first, in the same line format.
+  When nothing matched and the walk stopped early, the answer is `timeout` and never "0 shown", because the element may exist.
 
 ### 3.5 Refs
 
@@ -330,6 +331,9 @@ Two costs remain in our first read, and both are left as they are:
   Warming the engine on itself or on the system-wide element does not shorten it, and the engine does not call apps nobody asked about.
 
 Recorded per repetition: wall time, bytes out, bytes in, CPU time of the tool's processes, memory (the peak of a one-shot process, the resident size of a daemon after the call), and whether the fixture came to the front.
+The find asks for a part of a label and counts only when the reply holds the whole label.
+Some tools repeat the query when they found nothing, and with the whole label as the query those replies were once counted as found.
+The tool that goes first changes with every repetition, because a stall of the fixture hits whoever comes first.
 The lookup of a ref before a press or a type is not timed here, because layer 2 counts it.
 A call that takes over 10 s is recorded as too slow, and the operation is dropped for that tool on that fixture.
 A tool that has spent 60 s on one operation of one fixture keeps the repetitions it has, and `summary.md` says how many.

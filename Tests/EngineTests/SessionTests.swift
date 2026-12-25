@@ -80,6 +80,15 @@ struct Desk {
     #expect(Desk().ask("find", "send", "--app", "ledger", "--role", "text").text.hasPrefix("(0 shown"))
 }
 
+@Test func anUnfinishedFindNeverSaysNotThere() {
+    let d = Desk()
+    d.i.t.slowValues = true
+    #expect(d.ask("find", "nothing", "--app", "ledger").text.hasPrefix("timeout no match so far, and it may still exist: "))
+    #expect(d.ask("find", "send", "--app", "ledger").ok)
+    d.i.t.silent = true
+    #expect(d.ask("find", "send", "--app", "ledger").text.hasPrefix("app_not_responding "))
+}
+
 @Test func severalWindows() {
     let d = Desk(), other = d.i.t.add("AXWindow", "Invoice 0043", [])
     d.desktop.open[7] = [d.i.window, other]

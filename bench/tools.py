@@ -259,7 +259,7 @@ class Axcli(Tool):
 
     def do(self, *args): return self.cli("--pid", self.pid, *args)
     def read(self): return self.do("snapshot", "--simplify")
-    def find(self, label): return self.do("snapshot", f'text="{label}"', "--simplify")
+    def find(self, label): return self.do("snapshot", f'text~="{label}"', "--simplify")
     def press(self, label): return self.do("click", f'AXButton[title="{label}"]', "--strategy", "ax")
     def type(self, label, text): return self.do("input", f'AXTextField[desc="{label}"]', text)
     def value(self, label): return self.do("get", "value", f'AXTextField[desc="{label}"]')

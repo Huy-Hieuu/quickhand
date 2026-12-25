@@ -41,7 +41,7 @@ class FakeTool(tools.Tool):
     def start(self, app, pid): self.starts += 1
     def reply(self, text): return tools.Reply(text, 5)
     def read(self): return self.reply(f'Archive "Article 1" Changes: {self.f.count}')
-    def find(self, label): return self.reply(label)
+    def find(self, label): return self.reply({"Archiv": "Archive", "tem 12": "Item 12"}[label])
     def press(self, label):
         if self.mode == "honest": self.f.pending.append({"event": "action", "target": label})
         if self.mode == "wrong": self.f.pending.append({"event": "action", "target": "Delete line"})
@@ -74,6 +74,20 @@ class Harness(unittest.TestCase):
             tool = FakeTool(fixture, mode)
             self.assertEqual(run.attempt(tool, fixture, "form", "press")["ok"], press, mode)
             self.assertEqual(run.attempt(tool, fixture, "form", "type")["ok"], mode == "honest", mode)
+
+    def test_repeating_the_query_is_not_finding_it(self):
+        tool = FakeTool(FakeFixture())
+        for kind in ("form", "list"):
+            self.assertTrue(run.attempt(tool, tool.f, kind, "find")["ok"])
+            tool.find = lambda label: tool.reply(f'0 of 5 elements match query "{label}"')
+            self.assertFalse(run.attempt(tool, tool.f, kind, "find")["ok"])
+            del tool.find
+
+    def test_tools_take_turns_at_going_first(self):
+        fixture, order = FakeFixture(), []
+        run.bench([FakeTool(fixture, m) for m in "ab"], fixture, "list", argparse.Namespace(reps=2, warmup=0, cold=0, budget=60),
+                  lambda t, k, o, p, r: order.append(t.mode), [])
+        self.assertEqual("".join(order), "ababab" + "bababa")
 
     def test_a_broken_tool_is_a_result(self):
         tool = FakeTool(FakeFixture())
