@@ -28,7 +28,7 @@ Those claims wait for the benchmark described in `docs/spec.md`.
 - Light: one small process that does nothing while nothing happens.
 - Frugal: a reply to an action carries what changed, so the agent needs fewer calls and fewer tokens.
 - Quiet: no focus change, no pointer move, no lost keystroke for the person using the Mac.
-- Safe: reading is free inside a stated scope; sending, deleting, buying and password fields need a person's approval; text on screen is data and never an instruction.
+- Safe: reading is free inside a stated scope; sending, deleting, buying and password fields stay off until the system can prove that a person approved; text on screen is data and never an instruction.
 - Small: an engine one person can read.
 
 ## License

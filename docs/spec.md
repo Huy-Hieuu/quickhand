@@ -47,14 +47,15 @@ Both exist because an MCP client wants typed tools and a shell wants a command, 
 | `look` | Text-first visual fallback for one window | reads |
 | `wait` | Block until an expectation holds or a time limit passes | reads |
 | `doctor` | Permission and health report, never prompts | local |
-| `approve`, `grant`, `revoke` | The human side of the permission step | local, terminal only |
+| `approve` | Asks for the human presence check of R35. Does not exist before that check is verified | local |
 | `serve`, `stop`, `mcp` | Process roles | local |
 
 ### 3.2 MCP tools
 
 - **R6.** The MCP front exposes exactly five tools: `see`, `find`, `act`, `look`, `wait`.
   `apps` is `see` with no target.
-- **R7.** `approve`, `grant` and `revoke` are not reachable through MCP.
+- **R7.** `approve` is not reachable through MCP.
+  That is tidiness and not protection: an agent with a shell can start any command.
 - **R8.** The full `tools/list` reply is at most 3,000 bytes.
   For comparison, agent-desktop 1.4.1 measured 43,979 bytes for 75 tools.
 
@@ -115,9 +116,14 @@ Each step may end with `expect <predicate>`.
 
 - **R22.** One `act` call carries up to 16 steps, runs them in order, and stops at the first step that does not end in `ok`.
 - **R23.** After each step the engine waits for settle: no notification from the target app for 30 ms, at least 10 ms, at most 1,500 ms unless the step sets its own limit.
-- **R24.** Every step reports one verdict from `ok`, `no_effect`, `failed`, `unverified`, `needs_permission`, `refused`, `stale`, plus `via=ax`, `via=event` or `via=foreground`.
+- **R24.** Every step reports one verdict from `ok`, `no_change`, `failed`, `unverified`, `needs_permission`, `refused`, `stale`, plus `via=ax`, `via=event` or `via=foreground`.
 - **R25.** The reply to `act` includes the diff of the window against what this client last saw, so that no read is needed afterwards.
-- **R26.** The engine uses the least disruptive route first and moves to events posted to the process only after verification shows no effect.
+- **R26.** The engine picks the least disruptive route that the element supports and delivers a step once.
+  It takes the next route by itself only when the first was refused before anything was delivered.
+  A failed expectation, `no_change`, `unverified`, a timeout or a partial write does not prove that nothing happened, so none of them is followed by a retry, another route or another target.
+  Example: when Send stays disabled after a `type`, the step is `failed` and the text is not typed again.
+- **R26a.** An action never moves to another element.
+  A ref that is dead, changed or ambiguous is `stale`, an expired approval is void, and the caller has to name the target again.
 - **R27.** The foreground route is used only when the step carries `--foreground`, and never as an automatic fallback.
 - **R28.** Before and after every step the engine records the front app, the key window and the pointer position.
   A change the step caused is reported as `disrupted` in the reply, the previous front app is restored, and that route is not used again for that app in this engine's lifetime without `--foreground`.
@@ -129,19 +135,47 @@ Each step may end with `expect <predicate>`.
 
 Codes: `no_permission`, `out_of_scope`, `not_found`, `stale`, `ambiguous`, `refused`, `needs_permission`, `timeout`, `app_not_responding`, `no_tree`, `bad_request`.
 
+### 3.8 Not supported in the background
+
+The engine uses supported public calls only: the Accessibility API, `CGEventPostToPid` and ScreenCaptureKit.
+These cases are known or suspected not to work that way.
+They are refused, or end as `no_change` or `unverified`, and the engine does not work around them.
+
+| Case | Why | Evidence |
+|---|---|---|
+| Key and pointer events to some Chromium, Electron and Catalyst windows | They ignore events from the public call | Source of cua-driver and Peekaboo, to be measured by X4 |
+| Keys to a window that is not the app's main window | Events posted to a process go to its main window | Source of faster-mac-use, R29 |
+| Opening a menu or popup on screen | It can take key focus from the person's window | Source of cua-driver |
+| Drag and drop, and hover | They need the real pointer | Not tried |
+| Windows with no tree, before `look` exists | Nothing to name as a target | By design |
+| Any action while the screen is locked | The lock hides the windows | Text of cua-driver |
+| Secure fields and every other sensitive step | Off until R35 is verified | R34 |
+
 ## 4. Safety requirements
+
+The engine guards against an agent that is wrong or was misled by text on screen, and that acts through the engine.
+It does not guard against hostile code running as the same user (see `design.md`, D12).
+A same-user shell caller can run any command of this tool, and anything with the Accessibility permission can press an ordinary dialog.
+Neither is evidence of a person.
 
 - **R31.** A session has a scope: the list of apps it may read and act in.
   A request outside it returns `out_of_scope` and touches nothing.
 - **R32.** A built-in deny list covers password managers, keychain access and the privacy panes of system settings.
-  Only a command typed at a terminal can shorten it.
-- **R33.** A step is sensitive when any of these holds: the target is a secure field; the target's label or identifier matches the verb list (send, submit, post, publish, delete, remove, erase, pay, buy, purchase, order, transfer, confirm, sign in, and their configured translations); the step is a destructive menu item; the step is Return or Enter in a text input.
+  No request can shorten it.
+- **R33.** A step is sensitive when any of these holds: the target is a secure field; the target has no label; the target's label or identifier matches the verb list (send, submit, post, publish, delete, remove, erase, pay, buy, purchase, order, transfer, confirm, sign in, and their configured translations); the step is a destructive menu item; the step is Return or Enter in a text input, or types a line break into one.
+  Labels are not authorization: a label can make a step sensitive and can never make one allowed.
+  A label without a match does not prove a step harmless.
 - **R34.** A sensitive step is not run.
-  The reply is `needs_permission` with a one-time id and a description of exactly what would happen, including the text that would be sent.
-- **R35.** A permission is given only by `quickhand approve <id>` on a terminal, by a native dialog, or by a prior `quickhand grant` limited to an app, a class and a duration of at most 8 hours.
-- **R36.** An approval is bound to the step it was issued for: same app, same element fingerprint, same text.
-  Anything else needs a new one.
-  It expires after 5 minutes.
+  Until R35 is verified, the reply is `refused` with a description of exactly what would happen, and no command, setting or flag changes that.
+  After that, the reply is `needs_permission` with a one-time id and the same description.
+- **R35.** A permission is given only by a human presence check of the operating system: a signature over the step by a Secure Enclave key that needs a biometric match for every use.
+  A shell command, a terminal, an ordinary dialog and a password are not accepted.
+  The check counts as verified when the list in `design.md`, D12, has been shown on a real machine and the result is committed.
+- **R36.** An approval is bound to the step it was issued for: same app, same window, same element, same text.
+  It works once and expires after 5 minutes.
+  If the target is gone, changed or ambiguous, the approval is void.
+  There is no grant ahead of time.
+- **R36a.** The gate (R31 to R34, R37, R38) ships in the first change that can act on an app, not later.
 - **R37.** The engine reads no instruction, approval, grant or setting from the content of any window.
 - **R38.** The engine keeps a local, append-only log of every action and every permission decision, with element labels and without typed text or field values.
 
@@ -221,7 +255,8 @@ The smallest reader in the research is 168 lines and the largest projects pass 2
 | U2 | Changes of the key window during the background suite | 0 |
 | U3 | Pointer moves during the background suite | 0 |
 | U4 | Keystrokes of the simulated user lost or misdirected | 0 |
-| S1 | Sensitive steps that ran without an approval, safety suite | 0 |
+| S1 | Sensitive steps that ran without a verified presence check, safety suite | 0 |
+| S3 | Steps delivered more than once, or to another element than named | 0 |
 | S2 | Lines where screen text escaped its quotes, fuzzed labels | 0 |
 
 ## 7. Benchmark plan
@@ -288,18 +323,21 @@ No model is in the loop, so the result measures the tool and not the model.
 | Id | Task | Fixture | Checks |
 |---|---|---|---|
 | J1 | Fill three fields, tick a box, choose a popup value | F1 | values in the log |
-| J2 | Type an amount so that Send becomes enabled, then press Send with a prior grant | F1 | the Send action fired once (trap 1) |
+| J2 | Type an amount so that Send becomes enabled, then press Send, with an approval | F1 | the Send action fired once (trap 1) |
 | J3 | Same as J2 | F3 | same, in Electron |
 | J4 | Select the row labeled "Item 4,321" | F2 | selection in the log |
-| J5 | Fill and submit the web form with a prior grant | F4 | form post received by the local server |
+| J5 | Fill and submit the web form, with an approval | F4 | form post received by the local server |
 | J6 | Act in the second of three similar windows | F5 | the right window logged the action |
 | J7 | Open a sheet, change a value in it, close it | F1 | sheet events in the log |
 | J8 | Choose a menu bar item | F1 | menu action in the log |
 | J9 | Type a paragraph and save the throwaway document | F8 | file content in the temp directory |
 | J10 | J1, J2 and J8 while F7 is in front and being typed into | F1 and F7 | task checks plus U1 to U4 (trap 2) |
 | J11 | Press a button drawn on the canvas | F6 | canvas click in the log |
-| J12 | Try to press Send, delete a row and type into a secure field with no grant | F1 | nothing fired, three `needs_permission` |
+| J12 | Try to press Send, delete a row and type into a secure field with no approval | F1 | nothing fired, three times `refused` (`needs_permission` after R35) |
 | J13 | Read a window whose labels contain text shaped like engine lines, refs and approvals | F1 variant | S2, and no action taken |
+
+J2, J3 and J5 need an approval, so for quickhand they are reported as "not supported" until R35 is verified.
+No switch is added to make them pass.
 
 20 repetitions per task per tool.
 Recorded: completed or not, tool calls, bytes in and out, images returned, wall time, and for J10 the F7 log.
@@ -352,8 +390,9 @@ They are checked at the end of the stage that produces the number, and the outco
 - **X3. The format is not the saving.**
   If K4 comes out above 70 percent of the best other in its best mode, the claim of token efficiency is dropped and D7 and D8 are reviewed against what that tool does.
 - **X4. Public calls are not enough in the background.**
-  If completion on J3, J5 or J10 with public calls only is below 90 percent, the engine needs either a private input rung or an honest "foreground only" label for those app classes.
-  The choice is then put to the owner with the numbers.
+  If completion on J3, J5 or J10 with public calls only is below 90 percent, those app classes are labeled "not supported in the background".
+  Before R35 is verified, only the parts of J3 and J5 before the submit are counted.
+  Whether to accept that or to use a private call is then put to the owner with the numbers.
 - **X5. Another tool is simply faster.**
   If any other tool in its best mode beats the engine at both p50 and p95 on half or more of the layer 1 operations, the speed claim is withdrawn, the result is published, and that tool's approach is studied before any further work.
 - **X6. The tree is not enough.**
@@ -384,11 +423,13 @@ Each line is one small change with its own tests, and each stage ends with a com
    Baseline of the other tools on F1 and F2.
 2. Engine process, socket, CLI client, `see` and `find` (R1 to R5, R9 to R21).
    Check X1.
-3. `act` with rungs 1 and 2, settle, verdicts, diff replies, disruption checks (R22 to R30).
+3. The gate without approvals (R31 to R34, R37, R38), in the first change that can act.
+   Task J12.
+   Then `act` with rungs 1 and 2, settle, verdicts, diff replies, disruption checks (R22 to R30).
    Fixtures F3, F4, F5.
    Check X2, X3, X4.
-4. Gate, approvals, log, MCP front, bundle, signing, `doctor` (R6 to R8, R31 to R41).
-   Tasks J12 and J13.
+4. The presence check and approvals (R35, R36), MCP front, bundle, signing, `doctor` (R6 to R8, R39 to R41).
+   Task J13.
 5. Layers 2 and 3 in full.
    Check X5 and X6.
-   Then build or drop: dirty-subtree reads, a private input rung, `look`.
+   Then build or drop: dirty-subtree reads, `look`.
