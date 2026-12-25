@@ -108,7 +108,8 @@ Both are a few hundred lines over the same request type, so offering both costs 
 Peekaboo's three runtimes and its rules for which one owns a snapshot show where that leads.
 
 **Cost.** One extra hop, a few milliseconds per call for the CLI because of process start.
-MCP calls reuse one connection and pay no start.
+MCP calls pay no start.
+Each opens a connection of its own: that costs next to nothing, and a kept one could turn out to be dead only after a step was sent.
 
 ### D4. A read is a bounded, visible-only walk with at most two calls per node
 

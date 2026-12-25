@@ -16,6 +16,9 @@ quickhand act menu APP "File" "Export..."          a menu item, without opening 
   up to 16 steps in one call: STEP then STEP, it stops at the first that is not ok
   after a step: expect REF enabled|disabled|gone|value TEXT|value~ TEXT, expect exists [ROLE] TEXT, expect window TITLE
   and: --limit MS, how long that may take, 1500 when not said
+quickhand wait PREDICATE [--app NAME] [--limit MS]  until it holds: the words after expect, 5000 ms when not said
+quickhand doctor                                   which permissions the engine has, and what to switch on
+quickhand mcp                                      the same for an MCP client, over stdin and stdout
 quickhand serve | stop                             the engine process, started by itself when needed
 NAME is an app name, a bundle id or a pid. TITLE may also be the window's ref.
 An app can only be operated when policy.txt in the engine's directory has a line: allow BUNDLE_ID
@@ -28,39 +31,60 @@ func fail(_ text: String, _ code: Int32 = 1) -> Never {
     exit(code)
 }
 
+struct Problem: Error, CustomStringConvertible { var description: String }
+
 /// Through the system launcher, so that macOS asks about the engine and not about the terminal (R3).
 func startEngine(_ directory: String) throws -> Connection {
     let bundle = Bundle.main.bundlePath
-    guard bundle.hasSuffix(".app") else { fail("no engine is running, start one with: quickhand serve") }
+    guard bundle.hasSuffix(".app") else { throw Problem(description: "no engine is running, start one with: quickhand serve") }
     let open = Process()
     open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
     open.arguments = ["-g", "-n", "--env", "QUICKHAND_DIR=" + directory, bundle, "--args", "serve"]
+    // The output of the MCP front belongs to the protocol.
+    open.standardInput = FileHandle.nullDevice
+    open.standardOutput = FileHandle.nullDevice
     try open.run()
     open.waitUntilExit()
     for _ in 0..<500 {
         if let connection = try Connection.open(directory) { return connection }
         usleep(10_000)
     }
-    fail("the engine did not start")
+    throw Problem(description: "the engine did not start")
+}
+
+/// A connection per request. It costs next to nothing, and one that was kept could turn out to be dead only after a step was sent.
+func ask(_ args: [String], as client: String) throws -> Reply {
+    let directory = try engineDirectory()
+    return try (Connection.open(directory) ?? startEngine(directory)).ask(Request(client: client, args: args))
 }
 
 let arguments = Array(CommandLine.arguments.dropFirst())
 do {
     switch arguments.first {
     case nil, "help", "--help", "-h": print(usage)
-    case "--version": print("quickhand 0.1.0")
+    case "--version": print("quickhand " + version)
     case "serve":
         // For measuring only, see X2 in docs/spec.md.
         let tree = AXTree(watching: ProcessInfo.processInfo.environment["QUICKHAND_CHANGED_ONLY"] == "1")
         let directory = try engineDirectory()
         let session = Session(tree: tree, desktop: LiveDesktop(tree), policy: { try Policy.load(directory) }, log: { try append($0, directory) }, meter: tree.meter)
-        try serve(directory) { session.answer($0.args, client: $0.client, times: $0.times ?? false) }
+        try serve(directory) {
+            $0.args == ["doctor"] ? Health.now(directory).reply : session.answer($0.args, client: $0.client, times: $0.times ?? false)
+        }
+    case "mcp":
+        // Every client of its own has its own "last look".
+        let front = MCP { try ask($0, as: "mcp-\(getpid())") }
+        while let line = readLine() {
+            guard !line.isEmpty, let answer = front.answer(line) else { continue }
+            FileHandle.standardOutput.write(Data((answer + "\n").utf8))
+        }
+    case "stop":
+        guard let running = try Connection.open(engineDirectory()) else { fail("no engine is running") }
+        print(try running.ask(Request(client: "cli", args: ["stop"])).text)
     default:
-        let directory = try engineDirectory()
-        let running = try Connection.open(directory)
-        if running == nil && arguments == ["stop"] { fail("no engine is running") }
-        let client = ProcessInfo.processInfo.environment["QUICKHAND_CLIENT"] ?? "cli"
-        let reply = try (running ?? startEngine(directory)).ask(Request(client: client, args: arguments))
+        let reply = try ask(arguments, as: ProcessInfo.processInfo.environment["QUICKHAND_CLIENT"] ?? "cli")
+        // A report is a report, also when something is missing.
+        if arguments == ["doctor"] { print(reply.text); exit(reply.ok ? 0 : 1) }
         if !reply.ok { fail(reply.text) }
         print(reply.text)
     }

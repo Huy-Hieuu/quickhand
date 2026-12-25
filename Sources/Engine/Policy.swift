@@ -46,6 +46,10 @@ public struct Policy {
         "strongbox", "system settings", "system preferences",
     ]
 
+    var summary: String {
+        allowed.isEmpty ? "any may be read, none operated. To allow one: a line `allow BUNDLE_ID` in policy.txt" : "only these may be read and operated: " + allowed.sorted().joined(separator: ", ")
+    }
+
     func denies(_ app: App) -> Bool { denied.contains { app.bundle.lowercased().hasPrefix($0) || app.name.lowercased().hasPrefix($0) } }
     func reads(_ app: App) -> Bool { !denies(app) && (allowed.isEmpty || allowed.contains(app.bundle.lowercased())) }
     func operates(_ app: App) -> Bool { !denies(app) && allowed.contains(app.bundle.lowercased()) }

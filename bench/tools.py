@@ -384,6 +384,27 @@ class QuickhandSocket(Quickhand):
         return Reply(reply["text"], len(" ".join(args).encode()), failed=not reply["ok"], times=reply.get("times"))
 
 
+class QuickhandMcp(Quickhand):
+    """What an agent uses: the MCP front, which passes each call on to the engine."""
+    mode = "mcp"
+
+    def start(self, app, pid):
+        super().start(app, pid)
+        self.mcp = Mcp([self.bin, "mcp"], self.environment)
+
+    def stop(self):
+        self.mcp.close()
+        super().stop()
+
+    def pids(self): return [self.engine.pid, self.mcp.p.pid]
+    def read(self): return self.mcp.call("see", app=str(self.pid), all=True)
+    def change(self): return self.mcp.call("see", app=str(self.pid))
+    def find(self, label): return self.mcp.call("find", text=label, app=str(self.pid))
+    def press(self, label): return self.mcp.call("act", steps=[["press", self.ref]])
+    def type(self, label, text): return self.mcp.call("act", steps=[["type", self.ref, text]])
+    def value(self, label): return self.mcp.call("see", ref=self.ref)
+
+
 class QuickhandChanged(QuickhandSocket):
     """Asks only for what the app reported as changed. Off in the product until X2 has passed."""
     mode = "kept connection, changed-only, X2"
@@ -402,7 +423,7 @@ class QuickhandOneshot(QuickhandReader):
     change = QuickhandReader.read
 
 
-ALL = [Quickhand, QuickhandSocket, QuickhandChanged, QuickhandOneshot, AgentDesktopCli, AgentDesktopMcp, CuaDriver, CuaDriverMcp, CuaDriverDefault, Peekaboo, PeekabooDefault,
+ALL = [Quickhand, QuickhandMcp, QuickhandSocket, QuickhandChanged, QuickhandOneshot, AgentDesktopCli, AgentDesktopMcp, CuaDriver, CuaDriverMcp, CuaDriverDefault, Peekaboo, PeekabooDefault,
        Axcli, Axmd, Agentcursor, ComputerHarness, ComputerHarnessDefault]
 
 

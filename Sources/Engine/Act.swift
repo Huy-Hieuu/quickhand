@@ -355,7 +355,7 @@ extension Session {
     }
 
     /// True, false, or nil when it cannot be told.
-    private func holds(_ expect: Expectation, _ app: App, _ reading: Reading?) -> Bool? {
+    func holds(_ expect: Expectation, _ app: App, _ reading: Reading?) -> Bool? {
         /// A line that is missing from a walk that stopped early may still be there.
         func among(_ match: (Line) -> Bool) -> Bool? {
             guard let reading else { return nil }

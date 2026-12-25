@@ -9,6 +9,8 @@ Early: it reads, and it can press, set, select, type, send keys, scroll and choo
 Those actions are tested against stand-ins only, and have not run on a live window yet.
 `./build.sh` builds `.build/Quickhand.app`, and the `quickhand` binary inside it is both the engine and its command line client.
 The engine needs the Accessibility permission, and until the build has a stable signature a rebuild loses it.
+`quickhand doctor` says what it has and what to switch on, and never opens a prompt.
+For an MCP client the command is `quickhand mcp`, with the tools `see`, `find`, `act` and `wait`.
 
 ```
 quickhand see --app TextEdit
