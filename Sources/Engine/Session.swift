@@ -1,5 +1,4 @@
-import Dispatch
-import Darwin
+import Foundation
 
 public struct Reply: Codable, Equatable {
     public var ok: Bool
@@ -23,11 +22,22 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
     /// Routes that brought an app to the front once, as pid and route (R28).
     var spoiled = Set<String>()
     var shown: [String: [T.Handle: [Line]]] = [:]
+    /// nil while sensitive actions are off, and then nothing can be approved (R34).
+    let approvals: Approvals?
     private var lastApps: [String: (App, UInt64)] = [:]
 
     /// The policy is asked for on every request, so a change to it counts at once. Without one nothing can be operated.
     public init(tree: T, desktop: D, policy: @escaping () throws -> Policy = { Policy() }, log: @escaping (Record) throws -> Void = { _ in }, meter: Meter = Meter()) {
+        approvals = nil
         self.tree = tree; self.desktop = desktop; self.policy = policy; self.log = log; self.meter = meter
+        reader = Reader(tree)
+    }
+
+    /// With approvals. Not public, so nothing outside the engine and its tests can switch them on.
+    // Until the presence check is proven on a real Mac (R35) only the tests come this way.
+    init(tree: T, desktop: D, policy: @escaping () throws -> Policy, log: @escaping (Record) throws -> Void, approvals: Approvals) {
+        self.tree = tree; self.desktop = desktop; self.policy = policy; self.log = log; self.approvals = approvals
+        meter = Meter()
         reader = Reader(tree)
     }
 
@@ -41,10 +51,32 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
     private func answer(_ args: [String], _ client: String) -> Reply {
         do {
             let args = try Arguments(args)
+            if args.verb == "approve" { return Reply(ok: true, text: try approve(args, client)) }
             return args.verb == "act" ? try act(args.words, client) : args.verb == "wait" ? try wait(args, client) : Reply(ok: true, text: try run(args, client))
         }
         catch let error as Failure { return Reply(ok: false, text: "\(error.code.rawValue) \(error.reason)") }
         catch { return Reply(ok: false, text: "bad_request") }
+    }
+
+    /// Asks the person at the Mac about one step that waits. It delivers nothing: the caller sends the step again (R36).
+    // shortcut: other clients wait while the sheet is open, 60 seconds at most
+    private func approve(_ args: Arguments, _ client: String) throws -> String {
+        guard let approvals else { throw Failure(.refused, "sensitive actions are off, so there is nothing to approve") }
+        try args.only(1, [])
+        guard let id = args.words.first else { throw Failure(.bad_request, "approve needs the id from needs_permission") }
+        try permitted()
+        var record = Record(time: Date().timeIntervalSince1970, client: client, step: "approve", ref: id, app: "", window: "", role: "", label: "", decision: "asked")
+        do { try log(record) } catch { throw Failure(.refused, "no approval without a log: \(error)") }
+        do {
+            let would = try approvals.approve(id)
+            record.decision = "approved"
+            try? log(record)
+            return "approved \(id), once and for this step only: \(would)\nSend the same step again."
+        } catch {
+            record.decision = "not approved"
+            try? log(record)
+            throw error
+        }
     }
 
     private func run(_ args: Arguments, _ client: String) throws -> String {
