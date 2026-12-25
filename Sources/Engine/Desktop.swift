@@ -16,6 +16,8 @@ public protocol Desktop {
     func apps() -> [App]
     /// The main window first. Nil when the app did not answer.
     func windows(of app: App) -> [Handle]?
+    /// The app whose process an element lives in.
+    func owner(of handle: Handle) -> App?
 }
 
 public struct LiveDesktop: Desktop {
@@ -34,6 +36,12 @@ public struct LiveDesktop: Desktop {
                   let app = NSRunningApplication(processIdentifier: pid), app.activationPolicy != .prohibited else { return nil }
             return App(pid: pid, name: app.localizedName ?? "", bundle: app.bundleIdentifier ?? "")
         }
+    }
+
+    public func owner(of handle: AXUIElement) -> App? {
+        var pid = pid_t()
+        guard AXUIElementGetPid(handle, &pid) == .success, let app = NSRunningApplication(processIdentifier: pid) else { return nil }
+        return App(pid: pid, name: app.localizedName ?? "", bundle: app.bundleIdentifier ?? "")
     }
 
     public func windows(of app: App) -> [AXUIElement]? {

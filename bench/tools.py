@@ -320,13 +320,18 @@ class ComputerHarnessDefault(ComputerHarness):
 
 
 class Quickhand(Tool):
-    """Our engine, started from this shell so that it uses the same grant as every other tool here. Reads only so far."""
+    """Our engine, started from this shell so that it uses the same grant as every other tool here."""
     name, mode, persistent = "quickhand", "cli", True
 
     def __init__(self, tools_dir, home):
         super().__init__(tools_dir, home)
         self.bin = os.path.join(BUILD, "Quickhand.app/Contents/MacOS/quickhand")
         self.environment["QUICKHAND_DIR"] = self.directory = os.path.join(home, "qh")
+
+    def scope(self, bundles):
+        """What the person at the Mac would write: the only apps the engine may operate."""
+        os.makedirs(self.directory, mode=0o700, exist_ok=True)
+        with open(os.path.join(self.directory, "policy.txt"), "w") as f: f.writelines(f"allow {b}\n" for b in bundles)
 
     def start(self, app, pid):
         super().start(app, pid)

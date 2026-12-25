@@ -16,9 +16,11 @@ import tools
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEXT = "ABCDEFGHIJ0123456789"
 OPS = {"form": ["read", "change", "find", "press", "type", "value"], "list": ["read", "change", "find"]}
-APPS = {"form": "QHForm", "list": "QHList"}
+OPS["web"] = OPS["form"]
+APPS = {"form": "QHForm", "list": "QHList", "web": "QHWeb"}
 # What to look for, and the label it is part of. A tool that finds nothing often repeats the query, which must not count as found.
 FIND = {"form": ("Archiv", "Archive"), "list": ("tem 12", "Item 12")}
+FIND["web"] = FIND["form"]
 
 
 def fixture_binary(app):
@@ -68,6 +70,10 @@ class Fixture:
 
     def close(self):
         os.kill(self.pid, signal.SIGTERM)
+        def ended():
+            try: os.kill(self.pid, 0)
+            except ProcessLookupError: return True
+        tools.until(ended, "the fixture to end")
 
 
 core = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
@@ -151,7 +157,7 @@ def measure(tool, fixture, kind, op):
     if op == "press": done = [e.get("target") for e in events if e["event"] == "action"] == [label]
     elif op == "type": done = fixture.reset()["Reference"] == TEXT
     else:
-        want = {"read": ["Archive", "Article 1"] if kind == "form" else ["Item 1", "Item 12"],
+        want = {"read": ["Archive", "Article 1"] if kind != "list" else ["Item 1", "Item 12"],
                 "change": [f"Changes: {fixture.count}"], "find": [found], "value": [TEXT]}[op]
         done = all(w in reply.text for w in want)
     ok = done and not reply.failed
@@ -310,7 +316,7 @@ def main():
     if os.path.exists(directory): sys.exit(f"{directory} exists, choose another --name")
     # A plain kill ends the run the way Ctrl-C does: the tools stop and the summary is written.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit("stopped"))
-    for build in (["bench/fixtures/build.sh"], ["build.sh"], ["swift", "build", "--package-path", ROOT, "-c", "release", "--product", "oneshot"]):
+    for build in (["bench/fixtures/build.sh"], *([["bench/fixtures/web/build.sh"]] if "web" in args.fixtures.split(",") else []), ["build.sh"], ["swift", "build", "--package-path", ROOT, "-c", "release", "--product", "oneshot"]):
         if build[0] != "swift": build = [os.path.join(ROOT, build[0])]
         subprocess.run(build, check=True, stdout=subprocess.DEVNULL)
     state = preflight()

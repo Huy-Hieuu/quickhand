@@ -5,14 +5,22 @@ It reads and operates apps through the accessibility tree, in the background, wi
 
 ## Status
 
-Early: it can read, it cannot act.
+Early: it reads, and it can press, set and select one element at a time in the apps you allow.
+Those actions are tested against stand-ins only, and have not run on a live window yet.
 `./build.sh` builds `.build/Quickhand.app`, and the `quickhand` binary inside it is both the engine and its command line client.
 The engine needs the Accessibility permission, and until the build has a stable signature a rebuild loses it.
 
 ```
 quickhand see --app TextEdit
 quickhand find "Save" --app TextEdit
+quickhand act press e12
 ```
+
+An action needs your permission per app: a line `allow com.apple.TextEdit` in `~/Library/Application Support/quickhand/policy.txt`.
+Once that file has an `allow` line, only the listed apps can be read, too.
+Sending, submitting, deleting, paying, unlabeled buttons and password fields are refused, and nothing turns them on yet.
+This guards against a mistaken agent, not against hostile software running as you, see `docs/design.md`, D12.
+Every action is logged in `actions.jsonl` next to that file, without typed text.
 
 What exists today:
 
@@ -23,6 +31,8 @@ What exists today:
 - `bench/`: two small measurement scripts and their raw results.
 - `bench/fixtures/`: our own test apps (a form, a 5,000 row list, a simulated user's window), each logging what really happened to it.
   `python3 bench/tests/test_fixtures.py` builds and checks them, with no permission needed.
+- `bench/fixtures/web/`: the form once more as a web page in Electron, which ignores a value written from outside.
+- `bench/tasks.py`: scripted tasks that act on those windows, judged from their logs.
 - `bench/run.py` and `bench/tools.py`: the benchmark harness and one adapter per compared tool, see "Run the read-only measurement".
 
 No claim of speed or token savings is made yet.

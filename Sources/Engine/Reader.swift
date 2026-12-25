@@ -26,7 +26,7 @@ public struct Reading {
 }
 
 public enum Resolution<Handle> {
-    case found(Handle, Line)
+    case found(Handle, Line, Facts)
     case stale([Line])
     case unknown
     case noAnswer
@@ -164,6 +164,8 @@ public final class Reader<T: Tree> {
     private func describe(_ handle: T.Handle, _ facts: Facts, _ kind: Kind, _ walk: inout Walk) -> (Line, Inside) {
         var line = Line(kind: kind, label: facts.title.isEmpty ? facts.description : facts.title)
         var inside: Inside = []
+        // Forms often keep the label in an element of its own, and web pages do.
+        if line.label.isEmpty && kind.hasValue { line.label = tree.label(for: handle) }
         if kind == .text || (kind == .heading && line.label.isEmpty) {
             if case .text(let text)? = tree.value(handle) { line.label = text }
         }
@@ -243,7 +245,7 @@ public final class Reader<T: Tree> {
             var walk = Walk(deadline: DispatchTime.now().uptimeNanoseconds + UInt64(budget.seconds * 1e9), nodes: budget.nodes)
             if let kind = Kind(facts), kind == entry.fingerprint.kind, facts.identifier == entry.fingerprint.identifier {
                 var (line, _) = describe(entry.handle, facts, kind, &walk)
-                if line.label == entry.fingerprint.label { line.ref = ref; return .found(entry.handle, line) }
+                if line.label == entry.fingerprint.label { line.ref = ref; return .found(entry.handle, line, facts) }
             }
         case .dead: break
         }

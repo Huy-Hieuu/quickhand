@@ -5,6 +5,8 @@ final class FakeDesktop: Desktop {
     var trusted = true, locked = false, running: [App] = [], open: [Int32: [Int]] = [:]
     func apps() -> [App] { running }
     func windows(of app: App) -> [Int]? { open[app.pid] }
+    var owners: [Int: App] = [:]
+    func owner(of handle: Int) -> App? { owners[handle] ?? running.first { open[$0.pid]?.contains(handle) == true } ?? running.first }
 }
 
 struct Desk {

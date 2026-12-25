@@ -1,7 +1,8 @@
 # Specification
 
 Status: the engine process, the CLI client, `see` and `find` exist (R1 to R5, R9, R11 to R21).
-Nothing can act yet, there is no MCP front, and no live window has been measured.
+`act` takes one step, `press`, `set` or `select`, through accessibility calls only, behind the gate (R23 to R26a, R31 to R34, R37, R38).
+Not built yet: `type`, `key`, `scroll`, `menu`, several steps, `expect`, the disruption checks of R28, and the MCP front.
 This document says what to build, what numbers it must reach, how those numbers are measured, and which results would prove the design wrong.
 The reasons are in `design.md` and the evidence in `research.md`.
 
@@ -107,7 +108,7 @@ The format is defined in `design.md`, D8.
 |---|---|
 | `press <ref>` | The element's default action |
 | `type <ref> "text"` | Insert text into the element |
-| `set <ref> "value"` | Replace the element's value, or set a checkbox, slider or popup |
+| `set <ref> "value"` | Replace the element's value, or set a checkbox (`on`, `off`), a slider or a popup. A value that holds already is `ok` and nothing is delivered |
 | `select <ref>` | Select a row, tab or menu item |
 | `key <ref or window> <chord>` | A key chord delivered to that target |
 | `scroll <ref> <direction> [amount]` | Scroll a scroll area |
@@ -126,7 +127,11 @@ Each step may end with `expect <predicate>`.
 - **R22.** One `act` call carries up to 16 steps, runs them in order, and stops at the first step that does not end in `ok`.
 - **R23.** After each step the engine waits for settle: no notification from the target app for 30 ms, at least 10 ms, at most 1,500 ms unless the step sets its own limit.
 - **R24.** Every step reports one verdict from `ok`, `no_change`, `failed`, `unverified`, `needs_permission`, `refused`, `stale`, plus `via=ax`, `via=event` or `via=foreground`.
+  A `press` without an expectation is `ok` when the window changed, a window opened or the window closed.
+  A focus that moved does not count, and a walk that stopped early gives `unverified`.
+  A `set` is judged by reading the value back, which does not prove that a web form took it (trap 1, F3).
 - **R25.** The reply to `act` includes the diff of the window against what this client last saw, so that no read is needed afterwards.
+  A client that has not seen the window gets the difference to right before the step.
 - **R26.** The engine picks the least disruptive route that the element supports and delivers a step once.
   It takes the next route by itself only when the first was refused before anything was delivered.
   A failed expectation, `no_change`, `unverified`, a timeout or a partial write does not prove that nothing happened, so none of them is followed by a retry, another route or another target.
@@ -155,6 +160,9 @@ They are refused, or end as `no_change` or `unverified`, and the engine does not
 | Key and pointer events to some Chromium, Electron and Catalyst windows | They ignore events from the public call | Source of cua-driver and Peekaboo, to be measured by X4 |
 | Keys to a window that is not the app's main window | Events posted to a process go to its main window | Source of faster-mac-use, R29 |
 | Opening a menu or popup on screen | It can take key focus from the person's window | Source of cua-driver |
+| Choosing in a popup of a native app | Its choices are in the tree only while its menu is open, and its value cannot be written | Seen on F1, macOS 26.4. `set` and `press` answer `refused` |
+| A press that opens a modal alert | The app answers the press only when the alert closes, so the step ends as `unverified` after 3 s | Expected from how the call works, not measured |
+| Chromium and Electron apps whose tree is still switched off | They build it only when asked, and the engine does not ask yet | Source of cua-driver. F3 switches its own tree on |
 | Drag and drop, and hover | They need the real pointer | Not tried |
 | Windows with no tree, before `look` exists | Nothing to name as a target | By design |
 | Any action while the screen is locked | The lock hides the windows | Text of cua-driver |
@@ -169,9 +177,19 @@ Neither is evidence of a person.
 
 - **R31.** A session has a scope: the list of apps it may read and act in.
   A request outside it returns `out_of_scope` and touches nothing.
-- **R32.** A built-in deny list covers password managers, keychain access and the privacy panes of system settings.
-  No request can shorten it.
+  The scope is `policy.txt` in the engine's directory, written by the person: `allow BUNDLE_ID`, `deny BUNDLE_ID`, and `verb WORD` for R33.
+  Without an `allow` line every app that is not denied can be read and none can be operated.
+  With one, only the listed apps can be read or operated.
+  A line that is not understood closes everything.
+  No verb of the tool writes this file, and an agent with a shell could, which the threat model above accepts.
+- **R32.** A built-in deny list covers password managers, keychain access, the system's own permission prompts and system settings.
+  System settings are denied as a whole, because its privacy panes can only be told apart by their text.
+  No request and no `allow` line can shorten it.
+  It also holds for a panel of a denied app inside another app's window.
 - **R33.** A step is sensitive when any of these holds: the target is a secure field; the target has no label; the target's label or identifier matches the verb list (send, submit, post, publish, delete, remove, erase, pay, buy, purchase, order, transfer, confirm, sign in, and their configured translations); the step is a destructive menu item; the step is Return or Enter in a text input, or types a line break into one.
+  The verb list is searched in the letters and digits alone, inside words too, so "Resend", "btnSend" and a label split by an invisible character count.
+  The price is false alarms such as "Reorder" or a field named "Postal code".
+  A label without a letter or digit, such as an icon, counts as no label.
   Labels are not authorization: a label can make a step sensitive and can never make one allowed.
   A label without a match does not prove a step harmless.
 - **R34.** A sensitive step is not run.
@@ -187,6 +205,8 @@ Neither is evidence of a person.
 - **R36a.** The gate (R31 to R34, R37, R38) ships in the first change that can act on an app, not later.
 - **R37.** The engine reads no instruction, approval, grant or setting from the content of any window.
 - **R38.** The engine keeps a local, append-only log of every action and every permission decision, with element labels and without typed text or field values.
+  It is `actions.jsonl` in the engine's directory.
+  The line is written before the step is delivered, and a step that cannot be logged is not delivered.
 
 ## 5. Permissions and identity
 
@@ -292,7 +312,7 @@ Each writes one JSON line per real event (key received, value changed, button ac
 |---|---|---|---|
 | F1 | Native form window, about 80 elements: fields, checkbox, popup, table of 12 rows, sheet, Send button that only enables after a real text change event | Swift and AppKit, command line build | Baseline for reads and actions, and trap 1 |
 | F2 | Native list window with 5,000 rows | Swift and AppKit | Bounded walk |
-| F3 | Electron window with a web form whose framework ignores a value written from outside | Electron, version pinned | Electron reads, trap 1 in its commonest form |
+| F3 | Electron window with a web form whose framework ignores a value written from outside | Electron, version pinned, `bench/fixtures/web/` | Electron reads, trap 1 in its commonest form |
 | F4 | Local web page with a form, a long table and a dialog, opened in a browser with a fresh temporary profile | Static files, served from localhost | Browser reads and actions |
 | F5 | Native app with three windows of the same title prefix | Swift and AppKit | Ambiguous targets |
 | F6 | A window that draws its controls on a canvas with no tree | Swift and AppKit | Visual fallback |
@@ -385,7 +405,7 @@ Recorded: resident memory, CPU time, and wake-ups per second from the system's o
 ```
 bench/
   fixtures/            source of F1 to F7
-  tasks/<tool>/        the hand-written scripts of layer 2
+  tasks.py             layer 2, quickhand only so far
   run.py               one entry point, one results directory per run
   get_tools.sh         the compared tools at pinned versions
   tools.py             one adapter per tool and mode for layer 1

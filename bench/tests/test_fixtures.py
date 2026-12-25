@@ -4,10 +4,10 @@ import json, os, subprocess, tempfile, unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
-def selftest(name):
+def selftest(name, executable=None):
     with tempfile.TemporaryDirectory() as tmp:
         log = os.path.join(tmp, "log.jsonl")
-        binary = os.path.join(ROOT, ".build/fixtures", name + ".app", "Contents/MacOS", name)
+        binary = os.path.join(ROOT, ".build/fixtures", name + ".app", "Contents/MacOS", executable or name)
         subprocess.run([binary, "--selftest", "--log", log], check=True, timeout=30, stderr=subprocess.DEVNULL)
         with open(log) as f:
             return [json.loads(line) for line in f]
@@ -40,6 +40,15 @@ class Fixtures(unittest.TestCase):
         self.assertEqual(pick(log, "reset", "fields")[-1][0]["Amount"], "5")
         self.assertEqual(pick(log, "menu", "target"), [("Export",)])
         self.assertEqual(pick(log, "changed", "value"), [(1,)])
+
+    def test_web(self):
+        if not os.path.exists(ROOT + "/.build/fixtures/QHWeb.app"): self.skipTest("not built, run bench/fixtures/web/build.sh")
+        subprocess.run([ROOT + "/bench/fixtures/web/build.sh"], check=True)
+        log = selftest("QHWeb", "Electron")
+        self.assertEqual(pick(log, "send_enabled", "after", "value", "shown"), [("outside write", False, "7"), ("key event", True, "5")])
+        self.assertEqual(pick(log, "ignored", "target"), [("Amount",)])
+        self.assertEqual(pick(log, "action", "target"), [("Send",)])
+        self.assertEqual(pick(log, "reset", "fields")[-1][0]["Amount"], "5")
 
     def test_list(self):
         self.assertEqual(pick(selftest("QHList"), "select", "target"), [("Item 4,321",)])
