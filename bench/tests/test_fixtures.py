@@ -1,0 +1,50 @@
+"""The fixture logs, checked without any permission: each fixture drives its own controls with --selftest."""
+import json, os, subprocess, tempfile, unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
+def selftest(name):
+    with tempfile.TemporaryDirectory() as tmp:
+        log = os.path.join(tmp, "log.jsonl")
+        binary = os.path.join(ROOT, ".build/fixtures", name + ".app", "Contents/MacOS", name)
+        subprocess.run([binary, "--selftest", "--log", log], check=True, timeout=30, stderr=subprocess.DEVNULL)
+        with open(log) as f:
+            return [json.loads(line) for line in f]
+
+
+def pick(events, event, *keys):
+    return [tuple(e.get(k) for k in keys) for e in events if e["event"] == event]
+
+
+class Fixtures(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        subprocess.run([os.path.join(ROOT, "bench/fixtures/build.sh")], check=True, stdout=subprocess.DEVNULL)
+
+    def test_form(self):
+        log = selftest("QHForm")
+        [(labels, ids)] = pick(log, "exposed", "labels", "ids")
+        for name in ["Customer", "Reference", "Amount", "Note", "Passcode", "Paid", "Urgent", "Currency", "Send"]:
+            self.assertIn(name, labels)
+            self.assertIn(name.lower(), ids)
+        self.assertEqual(pick(log, "send_enabled", "after", "value"),
+                         [("accessibility value write", False), ("key event", True)])
+        self.assertEqual(pick(log, "action", "target"), [("Send",)])
+        values = pick(log, "value", "target", "value")
+        for expected in [("Paid", "on"), ("Currency", "USD"), ("Passcode", "2 characters"), ("Discount", "9")]:
+            self.assertIn(expected, values)
+        self.assertEqual(pick(log, "select", "target"), [("Article 3",)])
+        self.assertEqual(pick(log, "sheet_close", "value"), [("9",)])
+        self.assertEqual(pick(log, "menu", "target"), [("Export",)])
+        self.assertEqual(pick(log, "changed", "value"), [(1,)])
+
+    def test_list(self):
+        self.assertEqual(pick(selftest("QHList"), "select", "target"), [("Item 4,321",)])
+
+    def test_user(self):
+        self.assertEqual(pick(selftest("QHUser"), "char", "value"), [("a",), ("b",), ("c",)])
+
+
+if __name__ == "__main__":
+    unittest.main()
