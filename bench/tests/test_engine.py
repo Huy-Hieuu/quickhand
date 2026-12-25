@@ -84,6 +84,38 @@ class Engine(unittest.TestCase):
         self.assertIn("already running", second.stderr)
         self.assertTrue(self.ask(self.connect(), "apps")["ok"])
 
+    def test_mcp(self):
+        """The whole way: a client process, the front, the socket and the engine."""
+        binary = self.app + "/Contents/MacOS/quickhand"
+        p = subprocess.Popen([binary, "mcp"], env=self.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        def rpc(method, **params):
+            p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}) + "\n")
+            p.stdin.flush()
+            return json.loads(p.stdout.readline())["result"]
+        try:
+            self.assertEqual(rpc("initialize", protocolVersion="2025-06-18")["serverInfo"]["name"], "quickhand")
+            rpc("tools/list")
+            self.assertIsNone(self.connect())       # nothing runs before it is needed
+            self.assertFalse(rpc("tools/call", name="see", arguments={})["isError"])
+            self.assertEqual(self.run_client("stop").stdout, "stopped\n")
+            self.assertFalse(rpc("tools/call", name="see", arguments={})["isError"])       # and it comes back
+            self.assertTrue(rpc("tools/call", name="act", arguments={"steps": [["press", "e1"]]})["isError"])
+        finally:
+            p.stdin.close()
+            p.wait(5)
+            p.stdout.close()
+            self.run_client("stop")
+        self.assertEqual(p.returncode, 0)
+
+    def test_doctor(self):
+        with open(self.dir + "/policy.txt", "w") as f: f.write("allow org.example.ledger\n")
+        self.serve()
+        r = self.run_client("doctor")
+        self.assertEqual(r.stderr, "")
+        self.assertEqual(r.returncode, int("NOT granted" in r.stdout))
+        self.assertIn("org.example.ledger", r.stdout)
+        self.assertIn("started by another program", r.stdout)
+
     def test_open_directory_is_refused(self):
         os.chmod(self.dir, 0o755)
         self.assertIn("mode 0700", self.run_client("apps").stderr)

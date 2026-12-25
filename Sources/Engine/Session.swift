@@ -41,7 +41,7 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
     private func answer(_ args: [String], _ client: String) -> Reply {
         do {
             let args = try Arguments(args)
-            return args.verb == "act" ? try act(args.words, client) : Reply(ok: true, text: try run(args, client))
+            return args.verb == "act" ? try act(args.words, client) : args.verb == "wait" ? try wait(args, client) : Reply(ok: true, text: try run(args, client))
         }
         catch let error as Failure { return Reply(ok: false, text: "\(error.code.rawValue) \(error.reason)") }
         catch { return Reply(ok: false, text: "bad_request") }
@@ -64,7 +64,7 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
             // "Not there" is only true of a whole window.
             if lines.isEmpty, reading.stopped != nil { throw Failure(.timeout, "no match so far, and it may still exist: \(reading.footer)") }
             return (lines.map { $0.text() } + ["(\(lines.count) shown of \(reading.footer))"] + (note.map { [$0] } ?? [])).joined(separator: "\n")
-        default: throw Failure(.bad_request, "unknown verb, use apps, see, find or act")
+        default: throw Failure(.bad_request, "unknown verb, use apps, see, find, act or wait")
         }
     }
 
@@ -81,6 +81,38 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
         shown[client, default: [:]][window] = reading.lines
         let text = meter.clock(\.text) { before == nil || args["all"] != nil ? block(reading) : diff(from: before!, to: reading) }
         return note.map { $0 + "\n" + text } ?? text
+    }
+
+    /// Looks again and again until an expectation holds, and never touches anything.
+    // shortcut: other clients wait meanwhile, because the engine answers one request at a time. Ten seconds at most.
+    private func wait(_ args: Arguments, _ client: String) throws -> Reply {
+        var rest = args.words[...]
+        let expect = try Expectation(&rest)
+        try args.only(args.words.count, ["app", "window", "limit"])
+        if let odd = rest.first { throw Failure(.bad_request, "\(quote(odd)) is not understood after \(expect.words)") }
+        guard let limit = Int(args["limit"] ?? "5000"), 1...10_000 ~= limit else { throw Failure(.bad_request, "--limit is 1 to 10000 milliseconds") }
+        try permitted()
+        let window: T.Handle, note: String?
+        if let ref = expect.ref {
+            guard let its = reader.window(of: ref) else { throw Failure(.not_found, "no such ref, refs come from see and find") }
+            (window, note) = (its, nil)
+        } else { (window, note) = try target(args) }
+        let app = try inScope(window), end = DispatchTime.now().uptimeNanoseconds + UInt64(limit) * 1_000_000
+        var held: Bool?
+        while true {
+            try permitted()
+            held = holds(expect, app, expect.needsRead ? try? read(window) : nil)
+            if held == true || DispatchTime.now().uptimeNanoseconds >= end { break }
+            usleep(100_000)
+        }
+        var out = [held == true ? "ok \(expect.words)" : "timeout after \(limit) ms, " + (held == nil ? "it cannot be told whether \(expect.words)" : "expected \(expect.words)")]
+        if let note { out.append(note) }
+        // What changed is only worth a word for a client that knows the window.
+        if let before = shown[client]?[window], let now = try? read(window) {
+            shown[client]![window] = now.lines
+            out.append(diff(from: before, to: now))
+        }
+        return Reply(ok: held == true, text: out.joined(separator: "\n"))
     }
 
     private func see(ref: String, full: Bool) throws -> String {
@@ -118,7 +150,7 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
     }
 
     func permitted() throws {
-        if !desktop.trusted { throw Failure(.no_permission, "the engine has no Accessibility permission: System Settings, Privacy & Security, Accessibility") }
+        if !desktop.trusted { throw Failure(.no_permission, "the engine has no Accessibility permission: System Settings, Privacy & Security, Accessibility. Details: quickhand doctor") }
         if desktop.locked { throw Failure(.screen_locked, "no window can be read until the screen is unlocked") }
     }
 

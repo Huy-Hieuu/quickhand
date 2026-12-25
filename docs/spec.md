@@ -2,7 +2,8 @@
 
 Status: the engine process, the CLI client, `see` and `find` exist (R1 to R5, R9, R11 to R21).
 `act` takes up to 16 steps through accessibility calls or key events to the process, behind the gate (R10, R22 to R29, R31 to R34, R37, R38).
-Not built yet: the foreground route, the presence check, and the MCP front.
+`wait`, the MCP front and `doctor` exist (R6 to R8, R41).
+Not built yet: the foreground route, the presence check, `look`, and a stable signature (R40).
 This document says what to build, what numbers it must reach, how those numbers are measured, and which results would prove the design wrong.
 The reasons are in `design.md` and the evidence in `research.md`.
 
@@ -48,17 +49,20 @@ Both exist because an MCP client wants typed tools and a shell wants a command, 
 | `find` | The few best matching elements for a text and optional role | reads |
 | `act` | One or more steps, each with an optional expectation | acts |
 | `look` | Text-first visual fallback for one window | reads |
-| `wait` | Block until an expectation holds or a time limit passes | reads |
+| `wait` | Block until an expectation holds or a time limit passes, 10 s at most, then what changed. Other clients wait meanwhile | reads |
 | `doctor` | Permission and health report, never prompts | local |
 | `approve` | Asks for the human presence check of R35. Does not exist before that check is verified | local |
 | `serve`, `stop`, `mcp` | Process roles | local |
 
 ### 3.2 MCP tools
 
-- **R6.** The MCP front exposes exactly five tools: `see`, `find`, `act`, `look`, `wait`.
+- **R6.** The MCP front exposes at most five tools: `see`, `find`, `act`, `wait`, and `look` once it is built.
+  A tool that does not exist yet is not listed, because an agent would try it.
   `apps` is `see` with no target.
+  A call becomes the words of the command line and goes through the same engine and the same gate, so the front can do nothing that the command line cannot.
 - **R7.** `approve` is not reachable through MCP.
   That is tidiness and not protection: an agent with a shell can start any command.
+  `doctor` and `stop` are not reachable through it either.
 - **R8.** The full `tools/list` reply is at most 3,000 bytes.
   For comparison, agent-desktop 1.4.1 measured 43,979 bytes for 75 tools.
 
@@ -243,6 +247,7 @@ Neither is evidence of a person.
 - **R39.** The engine is an app bundle with a fixed bundle identifier, started through the system launcher, so that macOS attributes permission checks to the engine itself.
 - **R40.** The bundle is signed with one stable identity, so a rebuild keeps the grant.
 - **R41.** `quickhand doctor` reports each permission as granted or not, names the exact entry to enable, and never triggers a system prompt.
+  The engine answers it, because the permissions are the engine's, and it says when they come from the program that started the engine instead.
 
 | System Settings entry | Binary | Needed for |
 |---|---|---|
