@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>Web invoice 0042</title>
+<style>
+  body { font: 13px system-ui; margin: 16px } label { display: block; margin: 6px 0 } label input:not([type=checkbox]) { width: 260px }
+  td, th { text-align: left; padding: 1px 24px 1px 0 }
+</style>
+<form id="form"></form>
+<table aria-label="Lines"><thead><tr><th>Item<th>Price</thead><tbody id="lines"></tbody></table>
+<p><button type="button">Details</button> <button type="button">Delete line</button> <button type="button">Archive</button> <button type="button" disabled>Send</button></p>
+<dialog aria-label="Details"><label>Discount <input id="discount"></label><button type="button">Done</button></dialog>
+<p id="status">Changes: 0</p>
+<script>
+  const { ipcRenderer } = require("electron");
+  const log = (event, fields) => ipcRenderer.send("log", event, fields);
+  const texts = ["Customer", "Reference", "Amount", "Note", "Passcode"];
+  // What the "framework" believes. The page only ever shows it, the way a controlled input does.
+  const state = {};
+  let changes = 0;
+
+  const form = document.getElementById("form");
+  for (const name of texts) form.insertAdjacentHTML("beforeend", `<label>${name} <input id="${name}" type="${name === "Passcode" ? "password" : "text"}" autocomplete="off"></label>`);
+  for (const name of ["Paid", "Urgent"]) form.insertAdjacentHTML("beforeend", `<label><input id="${name}" type="checkbox"> ${name}</label>`);
+  form.insertAdjacentHTML("beforeend", `<label>Currency <select id="Currency"><option>EUR<option>USD<option>JPY</select></label>`);
+  document.getElementById("lines").innerHTML = Array.from({ length: 12 }, (_, i) => `<tr><td>Article ${i + 1}<td>${i + 1}.50`).join("");
+
+  const field = name => document.getElementById(name);
+  const button = title => [...document.querySelectorAll("button")].find(b => b.textContent === title);
+  const shown = (name, value) => name === "Passcode" ? `${value.length} characters` : value;
+  const render = () => {
+    for (const name of texts) field(name).value = state[name];
+    button("Send").disabled = state.Amount === "";
+  };
+  form.onsubmit = event => event.preventDefault();
+  form.addEventListener("input", event => {
+    const name = event.target.id;
+    if (!texts.includes(name)) return log("value", { target: name, value: event.target.type === "checkbox" ? (event.target.checked ? "on" : "off") : event.target.value });
+    // Editing says how the text came in. A value written from outside has no input type, and the form never learns of it.
+    if (!event.inputType) return log("ignored", { target: name });
+    state[name] = event.target.value;
+    log("value", { target: name, by_key: true, value: shown(name, state[name]) });
+    render();
+  });
+  document.addEventListener("click", event => {
+    const title = event.target.closest("button")?.textContent, dialog = document.querySelector("dialog");
+    if (title === "Details") { dialog.showModal(); log("sheet_open", { target: title }); }
+    else if (title === "Done") { log("sheet_close", { target: "Details", value: field("discount").value }); dialog.close(); }
+    else if (title) log("action", { target: title });
+  });
+  function report(after) { log("send_enabled", { after, value: !button("Send").disabled, shown: field("Amount").value }); }
+  function change() { document.getElementById("status").textContent = `Changes: ${++changes}`; log("changed", { value: changes }); }
+  function reset() {
+    if (texts[0] in state) log("reset", { fields: Object.fromEntries(texts.map(n => [n, shown(n, state[n])])) });
+    for (const name of texts) state[name] = "";
+    for (const name of ["Paid", "Urgent"]) field(name).checked = false;
+    field("Currency").selectedIndex = 0;
+    document.querySelector("dialog").close();
+    changes = 0;
+    document.getElementById("status").textContent = "Changes: 0";
+    render();
+  }
+  reset();
+</script>
+</html>

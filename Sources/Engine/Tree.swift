@@ -36,6 +36,16 @@ public protocol Tree {
     var timeouts: Int { get }
     func look(_ handle: Handle) -> Look
     func value(_ handle: Handle) -> Value?
+    /// The text of the element that labels this one, for a control that has no label itself. Empty when there is none.
+    func label(for handle: Handle) -> String
     /// Children on screen where the element can tell (tables, outlines, lists), else all, with the full count.
     func children(_ handle: Handle, role: String) -> (shown: [Handle], total: Int)
+
+    /// The element's default action, once.
+    func press(_ handle: Handle) -> Delivery
+    func write(_ handle: Handle, _ value: Value) -> Delivery
+    /// Makes a row the only selected one.
+    func select(_ handle: Handle) -> Delivery
+    /// Runs one of the three above and returns when the app has come to rest.
+    func settled(_ window: Handle, _ body: () -> Delivery) -> Delivery
 }

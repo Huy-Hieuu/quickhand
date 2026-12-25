@@ -9,7 +9,8 @@ final class FakeTree: Tree {
         init(_ facts: Facts, _ value: Value?, _ children: [Int]) { self.facts = facts; self.value = value; self.children = children }
     }
     var nodes: [Int: Node] = [:], next = 0, calls = 0, secureReads = 0, silent = false, timeouts = 0, slowValues = false
-    var onCall = {}
+    var onCall = {}, labels: [Int: String] = [:]
+    func label(for h: Int) -> String { labels[h] ?? "" }
 
     func add(_ role: String, _ title: String = "", value: Value? = nil, id: String = "", subrole: String = "", frame: CGRect? = nil, _ children: [Int] = []) -> Int {
         var facts = Facts(role: role)
@@ -36,6 +37,17 @@ final class FakeTree: Tree {
         let n = nodes[h]
         return (n?.children ?? [], n?.total ?? n?.children.count ?? 0)
     }
+
+    /// Every delivery, and what the app does about it.
+    var did: [String] = [], onPress: [Int: () -> Void] = [:], answer = Delivery.done, onWrite: ((Int, Value) -> Void)?
+    func press(_ h: Int) -> Delivery { did.append("press \(h)"); onPress[h]?(); return answer }
+    func write(_ h: Int, _ v: Value) -> Delivery {
+        did.append("write \(h)")
+        if let onWrite { onWrite(h, v) } else { nodes[h]!.value = v }
+        return answer
+    }
+    func select(_ h: Int) -> Delivery { did.append("select \(h)"); nodes[h]!.facts.selected = true; return answer }
+    func settled(_ window: Int, _ body: () -> Delivery) -> Delivery { body() }
 }
 
 func text(_ t: FakeTree, _ s: String) -> Int { t.add("AXStaticText", value: .text(s)) }
@@ -129,7 +141,7 @@ func stable(_ s: String) -> String { s.replacing(#/, \d+ ms\)/#, with: ")") }
     let i = Invoice(), r = Reader(i.t)
     _ = r.read(window: i.window)
     i.t.nodes[i.amount]!.value = .text("7")
-    guard case .found(i.amount, let line) = r.resolve("e2") else { Issue.record("not found"); return }
+    guard case .found(i.amount, let line, _) = r.resolve("e2") else { Issue.record("not found"); return }
     #expect(line.text() == "e2 field \"Amount\" =\"7\"")
 }
 
@@ -167,7 +179,7 @@ func stable(_ s: String) -> String { s.replacing(#/, \d+ ms\)/#, with: ")") }
     _ = r.read(window: w)
     t.nodes[list]!.children = [row(t, "Same")]
     #expect(r.read(window: w).lines.last!.ref == "e4")
-    guard case .found(first, _) = r.resolve("e3") else { Issue.record("ref moved to another element"); return }
+    guard case .found(first, _, _) = r.resolve("e3") else { Issue.record("ref moved to another element"); return }
 }
 
 @Test func forgottenRefsAreNotReused() {
@@ -186,6 +198,12 @@ func stable(_ s: String) -> String { s.replacing(#/, \d+ ms\)/#, with: ")") }
     #expect(Reader(t).read(window: w).lines.map { $0.text() } == [
         "e1 window \"W\"", "e2 list \"L\" 1 of 1 rows shown", "e3 row \"Ink\"", "e4 button \"Remove\"", "e5 link \"Read more\"", "e6 text \"inner\"",
     ])
+}
+
+@Test func aFieldIsNamedByItsLabelElement() {
+    let t = FakeTree(), field = t.add("AXTextField", value: .text("x")), named = t.add("AXTextField", "Own")
+    t.labels = [field: "Amount", named: "Other"]
+    #expect(Reader(t).read(window: t.add("AXWindow", "W", [field, named])).lines.map(\.label) == ["W", "Amount", "Own"])
 }
 
 @Test func findRanks() {

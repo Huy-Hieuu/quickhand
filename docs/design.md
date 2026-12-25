@@ -287,7 +287,7 @@ Falsifier X4 measures how much the limit costs, and the owner decides with the n
 
 ### D10. Verification is part of every action
 
-**Chosen.** Each step ends in one of four verdicts.
+**Chosen.** Each step that was delivered ends in one of four verdicts.
 
 - `ok`: the expectation held, or for a step without one, the natural effect was seen (the value reads back, the checkbox flipped, a window opened).
 - `no_change`: the tree was readable and no change was seen.
@@ -350,7 +350,7 @@ So neither may count as human approval.
 
 1. **Reading is free, inside the scope.**
    A session names the apps it may touch.
-   A built-in deny list covers password managers, keychain access and the privacy panes of system settings.
+   A built-in deny list covers password managers, keychain access and system settings.
 2. **Labels are not authorization.**
    A label is text from the other app.
    A match with the verb list, or a missing label, makes a step sensitive.

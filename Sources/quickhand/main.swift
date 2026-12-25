@@ -6,8 +6,13 @@ quickhand apps                                     running apps
 quickhand see --app NAME [--window TITLE] [--all]  a window, or what changed since the last look
 quickhand see REF [--full]                         one element, or everything inside a container
 quickhand find TEXT --app NAME [--role ROLE]       the best matches
+quickhand act press REF                            the element's default action
+quickhand act set REF VALUE                        a field's text, on or off, or a number
+quickhand act select REF                           a row, a tab or a menu item
 quickhand serve | stop                             the engine process, started by itself when needed
 NAME is an app name, a bundle id or a pid. TITLE may also be the window's ref.
+An app can only be operated when policy.txt in the engine's directory has a line: allow BUNDLE_ID
+Sending, deleting, paying, unlabeled buttons and password fields are refused, and nothing turns them on yet.
 QUICKHAND_CLIENT names the caller, so two agents do not share what "the last look" means.
 """
 
@@ -39,8 +44,9 @@ do {
     case "--version": print("quickhand 0.1.0")
     case "serve":
         let tree = AXTree()
-        let session = Session(tree: tree, desktop: LiveDesktop(tree))
-        try serve(engineDirectory()) { session.answer($0.args, client: $0.client) }
+        let directory = try engineDirectory()
+        let session = Session(tree: tree, desktop: LiveDesktop(tree), policy: { try Policy.load(directory) }, log: { try append($0, directory) })
+        try serve(directory) { session.answer($0.args, client: $0.client) }
     default:
         let directory = try engineDirectory()
         let running = try Connection.open(directory)

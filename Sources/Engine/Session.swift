@@ -6,7 +6,7 @@ public struct Reply: Codable, Equatable {
 
 /// One error line: a code from the closed list of spec 3.7, a plain reason, then the next useful call (R30).
 struct Failure: Error {
-    enum Code: String { case no_permission, screen_locked, not_found, stale, timeout, app_not_responding, no_tree, bad_request }
+    enum Code: String { case no_permission, screen_locked, out_of_scope, refused, not_found, stale, timeout, app_not_responding, no_tree, bad_request }
     var code: Code, reason: String
     init(_ code: Code, _ reason: String) { self.code = code; self.reason = reason }
 }
@@ -14,24 +14,31 @@ struct Failure: Error {
 /// Answers requests, one at a time. Holds the refs and what each client was last shown.
 public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
     static var keptWindows: Int { 32 }
-    private let tree: T, desktop: D, reader: Reader<T>
-    private var shown: [String: [T.Handle: [Line]]] = [:]
+    let tree: T, desktop: D, reader: Reader<T>, policy: () throws -> Policy, log: (Record) throws -> Void
+    var shown: [String: [T.Handle: [Line]]] = [:]
 
-    public init(tree: T, desktop: D) { self.tree = tree; self.desktop = desktop; reader = Reader(tree) }
+    /// The policy is asked for on every request, so a change to it counts at once. Without one nothing can be operated.
+    public init(tree: T, desktop: D, policy: @escaping () throws -> Policy = { Policy() }, log: @escaping (Record) throws -> Void = { _ in }) {
+        self.tree = tree; self.desktop = desktop; self.policy = policy; self.log = log
+        reader = Reader(tree)
+    }
 
     public func answer(_ args: [String], client: String) -> Reply {
-        do { return Reply(ok: true, text: try run(Arguments(args), client)) }
+        do {
+            let args = try Arguments(args)
+            return args.verb == "act" ? try act(args, client) : Reply(ok: true, text: try run(args, client))
+        }
         catch let error as Failure { return Reply(ok: false, text: "\(error.code.rawValue) \(error.reason)") }
         catch { return Reply(ok: false, text: "bad_request") }
     }
 
     private func run(_ args: Arguments, _ client: String) throws -> String {
         switch args.verb {
-        case "apps": try args.only(0, []); return apps()
+        case "apps": try args.only(0, []); return try apps()
         case "see":
             try args.only(1, ["app", "window", "all", "full"])
             if let ref = args.words.first { return try see(ref: ref, full: args["full"] != nil) }
-            guard args["app"] != nil else { return apps() }
+            guard args["app"] != nil else { return try apps() }
             return try see(args, client)
         case "find":
             try args.only(1, ["app", "window", "role"])
@@ -42,12 +49,12 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
             // "Not there" is only true of a whole window.
             if lines.isEmpty, reading.stopped != nil { throw Failure(.timeout, "no match so far, and it may still exist: \(reading.footer)") }
             return (lines.map { $0.text() } + ["(\(lines.count) shown of \(reading.footer))"]).joined(separator: "\n")
-        default: throw Failure(.bad_request, "unknown verb, use apps, see or find")
+        default: throw Failure(.bad_request, "unknown verb, use apps, see, find or act")
         }
     }
 
-    private func apps() -> String {
-        desktop.apps().map { "app \(quote($0.name)) \(quote($0.bundle)) pid=\($0.pid)" }.joined(separator: "\n")
+    private func apps() throws -> String {
+        try desktop.apps().filter(policy().reads).map { "app \(quote($0.name)) \(quote($0.bundle)) pid=\($0.pid)" }.joined(separator: "\n")
     }
 
     private func see(_ args: Arguments, _ client: String) throws -> String {
@@ -63,25 +70,45 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
 
     private func see(ref: String, full: Bool) throws -> String {
         try permitted()
+        if let window = reader.window(of: ref) { _ = try inScope(window) }
         switch reader.resolve(ref) {
-        case .found(let handle, let line):
+        case .found(let handle, let line, _):
             guard line.kind.isContainer, line.kind != .row, !full else { return line.text(full: full) }
             return block(try read(reader.window(of: ref)!, from: handle))
         case .stale(let lines):
-            let like = lines.isEmpty ? "nothing looks like it now" : "these look like it now:\n" + lines.map { $0.text() }.joined(separator: "\n")
-            throw Failure(.stale, "\(ref) is gone or changed, \(like)")
+            throw Failure(.stale, staleReason(ref, lines))
         case .unknown: throw Failure(.not_found, "no such ref, refs come from see and find")
         case .noAnswer: throw Failure(.app_not_responding, "try again")
         }
     }
 
-    private func permitted() throws {
+    func staleReason(_ ref: String, _ like: [Line]) -> String {
+        "\(ref) is gone or changed, " + (like.isEmpty ? "nothing looks like it now" : "these look like it now:\n" + like.map { $0.text() }.joined(separator: "\n"))
+    }
+
+    /// Asks the policy about the app a window belongs to, before the window is asked for anything (R31, R32).
+    func inScope(_ window: T.Handle, toOperate: Bool = false) throws -> App {
+        guard let app = desktop.owner(of: window) else { throw Failure(.not_found, "its app is gone") }
+        return try inScope(app, toOperate: toOperate)
+    }
+
+    @discardableResult
+    func inScope(_ app: App, toOperate: Bool = false) throws -> App {
+        let policy = try policy()
+        if policy.denies(app) { throw Failure(.out_of_scope, "\(quote(app.name)) is never read or operated") }
+        guard toOperate ? policy.operates(app) : policy.reads(app) else {
+            throw Failure(.out_of_scope, "\(quote(app.name)) is not in the scope that the person at this Mac wrote into policy.txt")
+        }
+        return app
+    }
+
+    func permitted() throws {
         if !desktop.trusted { throw Failure(.no_permission, "the engine has no Accessibility permission: System Settings, Privacy & Security, Accessibility") }
         if desktop.locked { throw Failure(.screen_locked, "no window can be read until the screen is unlocked") }
     }
 
     /// Asks again afterwards, because the screen can lock during a walk and what was read then is not the window.
-    private func read(_ window: T.Handle, from: T.Handle? = nil) throws -> Reading {
+    func read(_ window: T.Handle, from: T.Handle? = nil) throws -> Reading {
         let reading = reader.read(window: window, from: from)
         try permitted()
         if reading.lines.isEmpty { throw Failure(reading.stopped == nil ? .no_tree : .app_not_responding, "the window gave no elements") }
@@ -95,6 +122,7 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
         let wanted = name.lowercased(), running = desktop.apps()
         let matches = running.filter { $0.name.lowercased() == wanted || $0.bundle.lowercased() == wanted || String($0.pid) == wanted }
         guard let app = matches.first else { throw Failure(.not_found, "no running app \(quote(name)) with a window, see: quickhand apps") }
+        try inScope(app)
         guard let windows = desktop.windows(of: app) else { throw Failure(.app_not_responding, "try again") }
         prune()
         var notes: [String] = []

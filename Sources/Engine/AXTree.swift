@@ -1,6 +1,6 @@
 import ApplicationServices
 
-/// The live tree. Reads only: nothing here performs an action or writes an attribute.
+/// The live tree. This file only reads, everything that changes an app is in AXHands.swift.
 public final class AXTree: Tree {
     public private(set) var timeouts = 0
 
@@ -52,6 +52,14 @@ public final class AXTree: Tree {
         case let text as NSAttributedString: return .text(text.string)
         default: return nil
         }
+    }
+
+    public func label(for handle: AXUIElement) -> String {
+        guard let other = attribute(handle, kAXTitleUIElementAttribute), CFGetTypeID(other) == AXUIElementGetTypeID() else { return "" }
+        let label = other as! AXUIElement
+        // Only from a plain text, so that no field's value is ever read this way.
+        guard attribute(label, kAXRoleAttribute) as? String == kAXStaticTextRole else { return attribute(label, kAXTitleAttribute) as? String ?? "" }
+        return attribute(label, kAXValueAttribute) as? String ?? ""
     }
 
     public func children(_ handle: AXUIElement, role: String) -> (shown: [AXUIElement], total: Int) {
