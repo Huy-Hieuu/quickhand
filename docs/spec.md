@@ -3,7 +3,8 @@
 Status: the engine process, the CLI client, `see` and `find` exist (R1 to R5, R9, R11 to R21).
 `act` takes up to 16 steps through accessibility calls or key events to the process, behind the gate (R10, R22 to R29, R31 to R34, R37, R38).
 `wait`, the MCP front, `doctor`, the bundle and its signing step exist (R6 to R8, R39 to R41).
-Not built yet: the foreground route, the presence check, and `look`.
+The presence check of R35 is written, not verified, and not connected to anything: every sensitive step is still refused.
+Not built yet: the foreground route, approvals (R36), and `look`.
 This document says what to build, what numbers it must reach, how those numbers are measured, and which results would prove the design wrong.
 The reasons are in `design.md` and the evidence in `research.md`.
 
@@ -232,6 +233,8 @@ Neither is evidence of a person.
 - **R35.** A permission is given only by a human presence check of the operating system: a signature over the step by a Secure Enclave key that needs a biometric match for every use.
   A shell command, a terminal, an ordinary dialog and a password are not accepted.
   The check counts as verified when the list in `design.md`, D12, has been shown on a real machine and the result is committed.
+  The key is made in the memory of the engine and never stored, so no file holds a key that could be replaced.
+  `bench/presence` is the manual check, and it uses the code of the engine.
 - **R36.** An approval is bound to the step it was issued for: same app, same window, same element, same text.
   It works once and expires after 5 minutes.
   If the target is gone, changed or ambiguous, the approval is void.
