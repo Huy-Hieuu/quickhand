@@ -1,0 +1,197 @@
+import CoreGraphics
+import Testing
+@testable import Engine
+
+/// A window in memory. Handles are numbers, and it counts the calls and the secure values asked for.
+final class FakeTree: Tree {
+    final class Node {
+        var facts: Facts, value: Value?, children: [Int], total: Int?
+        init(_ facts: Facts, _ value: Value?, _ children: [Int]) { self.facts = facts; self.value = value; self.children = children }
+    }
+    var nodes: [Int: Node] = [:], next = 0, calls = 0, secureReads = 0, silent = false
+
+    func add(_ role: String, _ title: String = "", value: Value? = nil, id: String = "", subrole: String = "", frame: CGRect? = nil, _ children: [Int] = []) -> Int {
+        var facts = Facts(role: role)
+        facts.title = title; facts.identifier = id; facts.subrole = subrole; facts.frame = frame
+        next += 1
+        nodes[next] = Node(facts, value, children)
+        return next
+    }
+    func add(_ role: String, _ children: [Int]) -> Int { add(role, "", children) }
+    func look(_ h: Int) -> Look {
+        calls += 1
+        if silent { return .noAnswer }
+        return nodes[h].map { .alive($0.facts) } ?? .dead
+    }
+    func value(_ h: Int) -> Value? {
+        calls += 1
+        if nodes[h]?.facts.subrole == "AXSecureTextField" { secureReads += 1 }
+        return nodes[h]?.value
+    }
+    func children(_ h: Int, role: String) -> (shown: [Int], total: Int) {
+        calls += 1
+        let n = nodes[h]
+        return (n?.children ?? [], n?.total ?? n?.children.count ?? 0)
+    }
+}
+
+func text(_ t: FakeTree, _ s: String) -> Int { t.add("AXStaticText", value: .text(s)) }
+func row(_ t: FakeTree, _ cells: String...) -> Int { t.add("AXRow", cells.map { t.add("AXCell", [text(t, $0)]) }) }
+
+struct Invoice {
+    let t = FakeTree(), window: Int, amount: Int, send: Int, list: Int
+    init() {
+        amount = t.add("AXTextField", "Amount", value: .text(""))
+        send = t.add("AXButton", "Send")
+        t.nodes[send]!.facts.enabled = false
+        list = t.add("AXTable", "Lines", [row(t, "Paper A4", "12"), row(t, "Ink", "2")])
+        t.nodes[list]!.total = 240
+        window = t.add("AXWindow", "Invoice 0042", [
+            t.add("AXButton", subrole: "AXCloseButton"), t.add("AXGroup", [amount, t.add("AXCheckBox", "Paid", value: .number(0))]),
+            t.add("AXTextField", "Passcode", value: .text("hidden"), subrole: "AXSecureTextField"), send, t.add("AXScrollArea", [list]),
+        ])
+    }
+}
+
+/// Without the time at the end.
+func stable(_ s: String) -> String { s.replacing(#/, \d+ ms\)/#, with: ")") }
+
+@Test func fullBlock() {
+    let i = Invoice()
+    #expect(stable(block(Reader(i.t).read(window: i.window))) == """
+    e1 window "Invoice 0042"
+     e2 field "Amount" =""
+     e3 checkbox "Paid" =off
+     e4 field "Passcode" secure
+     e5 button "Send" disabled
+     e6 list "Lines" 2 of 240 rows shown
+      e7 row "Paper A4" "12"
+      e8 row "Ink" "2"
+    (8 elements, 238 rows not shown)
+    """)
+    #expect(i.t.secureReads == 0)
+}
+
+@Test func diffShowsOnlyChanges() {
+    let i = Invoice(), r = Reader(i.t)
+    let old = r.read(window: i.window)
+    #expect(stable(diff(from: old.lines, to: r.read(window: i.window))) == "(no change, 8 elements, 238 rows not shown)")
+    i.t.nodes[i.amount]!.value = .text("12.50")
+    i.t.nodes[i.send]!.facts.enabled = true
+    i.t.nodes[i.list]!.children[0] = row(i.t, "Stapler", "1")
+    #expect(stable(diff(from: old.lines, to: r.read(window: i.window))) == """
+    ~ e2 field "Amount" ="12.50"
+    ~ e5 button "Send"
+    + e9 row "Stapler" "1"
+    - e7
+    (2 changed, 1 added, 1 removed, 8 elements, 238 rows not shown)
+    """)
+}
+
+@Test func offScreenIsNotEntered() {
+    let t = FakeTree()
+    let deep = t.add("AXGroup", frame: CGRect(x: 0, y: 900, width: 100, height: 100), [text(t, "below")])
+    let area = t.add("AXScrollArea", frame: CGRect(x: 0, y: 0, width: 100, height: 100), [text(t, "seen"), deep])
+    let w = t.add("AXWindow", "W", frame: CGRect(x: 0, y: 0, width: 500, height: 1000), [area])
+    let reading = Reader(t).read(window: w)
+    #expect(reading.lines.map(\.label) == ["W", "seen"])
+    #expect(reading.offScreen == 1)
+}
+
+@Test func budgetsStopTheWalkAndSaySo() {
+    let t = FakeTree()
+    let w = t.add("AXWindow", "W", (0..<50).map { text(t, "\($0)") })
+    let r = Reader(t)
+    #expect(r.read(window: w, budget: Budget(nodes: 10)).stopped == "node budget")
+    #expect(block(r.read(window: w, budget: Budget(seconds: 0))).contains("stopped early: time budget"))
+    t.silent = true
+    #expect(r.read(window: w).stopped == "the app did not answer")
+}
+
+@Test func refSurvivesAValueChange() {
+    let i = Invoice(), r = Reader(i.t)
+    _ = r.read(window: i.window)
+    i.t.nodes[i.amount]!.value = .text("7")
+    guard case .found(i.amount, let line) = r.resolve("e2") else { Issue.record("not found"); return }
+    #expect(line.text() == "e2 field \"Amount\" =\"7\"")
+}
+
+@Test func aRebuiltElementIsNeverRebound() {
+    let i = Invoice(), r = Reader(i.t)
+    _ = r.read(window: i.window)
+    i.t.nodes[i.send] = nil
+    i.t.nodes[i.window]!.children[3] = i.t.add("AXButton", "Send")
+    // Even a single exact match is only offered, before and after another read.
+    for _ in 0..<2 {
+        guard case .stale(let lines) = r.resolve("e5") else { Issue.record("acted on a guess"); return }
+        #expect(lines.map { $0.text() } == ["e9 button \"Send\""])
+    }
+}
+
+@Test func ambiguousOrGoneIsStale() {
+    let i = Invoice(), r = Reader(i.t)
+    _ = r.read(window: i.window)
+    i.t.nodes[i.send] = nil
+    i.t.nodes[i.window]!.children[3] = i.t.add("AXButton", "Send")
+    i.t.nodes[i.window]!.children.append(i.t.add("AXButton", "Send"))
+    guard case .stale(let two) = r.resolve("e5") else { Issue.record("acted on a guess"); return }
+    #expect(two.map(\.label) == ["Send", "Send"])
+    #expect(!two.map(\.ref).contains("e5"))
+    // Same handle, now another button: the handle answers and must still be refused.
+    i.t.nodes[i.amount]!.facts.title = "Discount"
+    guard case .stale = r.resolve("e2") else { Issue.record("wrong element"); return }
+    guard case .unknown = r.resolve("e99") else { Issue.record("invented"); return }
+}
+
+@Test func aScrolledAwayTwinKeepsItsRef() {
+    let t = FakeTree(), first = row(t, "Same")
+    let list = t.add("AXTable", "L", [first]), w = t.add("AXWindow", "W", [list])
+    let r = Reader(t)
+    _ = r.read(window: w)
+    t.nodes[list]!.children = [row(t, "Same")]
+    #expect(r.read(window: w).lines.last!.ref == "e4")
+    guard case .found(first, _) = r.resolve("e3") else { Issue.record("ref moved to another element"); return }
+}
+
+@Test func forgottenRefsAreNotReused() {
+    let i = Invoice(), r = Reader(i.t)
+    _ = r.read(window: i.window)
+    r.forget(window: i.window)
+    guard case .unknown = r.resolve("e2") else { Issue.record("kept"); return }
+    #expect(r.read(window: i.window).lines[0].ref == "e9")
+}
+
+@Test func controlsInsideARowAndLabelsFromInside() {
+    let t = FakeTree()
+    let cell = t.add("AXCell", [text(t, "Ink"), t.add("AXButton", "Remove")])
+    let link = t.add("AXLink", [t.add("AXGroup", [text(t, "Read more")])])
+    let w = t.add("AXWindow", "W", [t.add("AXTable", "L", [t.add("AXRow", [cell])]), link, t.add("AXMadeUp\" e9", [text(t, "inner")])])
+    #expect(Reader(t).read(window: w).lines.map { $0.text() } == [
+        "e1 window \"W\"", "e2 list \"L\" 1 of 1 rows shown", "e3 row \"Ink\"", "e4 button \"Remove\"", "e5 link \"Read more\"", "e6 text \"inner\"",
+    ])
+}
+
+@Test func findRanks() {
+    let t = FakeTree()
+    let w = t.add("AXWindow", "W", ["Resend", "Send later", "Send", "Please send"].map { t.add("AXButton", $0) } + [text(t, "Send")])
+    let reading = Reader(t).read(window: w)
+    #expect(find("send", in: reading).map { "\($0.kind.rawValue) \($0.label)" } == ["button Send", "text Send", "button Send later", "button Please send", "button Resend"])
+    #expect(find("send", role: "text", in: reading).count == 1)
+    let many = Reader(t).read(window: t.add("AXWindow", "W", (0..<20).map { text(t, "x\($0)") }))
+    #expect(find("x", in: many).count == 8)
+}
+
+@Test func quotingHoldsForAnyText() {
+    #expect(quote("a\"b\\c\nd\u{202E}\u{2028}\u{7}") == #""a\"b\\c\nd\u{202e}\u{2028}\u{7}""#)
+    #expect(quote(String(repeating: "x", count: 121)) == "\"" + String(repeating: "x", count: 120) + "\"...(121 characters)")
+    var random = SystemRandomNumberGenerator()
+    let nasty = Array("\"\\\n\r\t\u{0}\u{85}\u{2028}\u{2029}\u{202E}ue{}=~+-()é👩‍👩‍👧 e1".unicodeScalars)
+    for _ in 0..<5000 {
+        var raw = String.UnicodeScalarView()
+        for _ in 0..<Int.random(in: 0...30, using: &random) { raw.append(nasty.randomElement(using: &random)!) }
+        let quoted = quote(String(raw))
+        #expect(!quoted.unicodeScalars.contains { $0.properties.generalCategory == .control || "\u{2028}\u{2029}\u{202E}".unicodeScalars.contains($0) })
+        // No quote inside is unescaped, so the text cannot end early.
+        #expect(quoted.wholeMatch(of: #/"(?:[^"\\]|\\.)*"/#.matchingSemantics(.unicodeScalar)) != nil, "\(quoted)")
+    }
+}
