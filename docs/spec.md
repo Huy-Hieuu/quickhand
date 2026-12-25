@@ -241,6 +241,7 @@ Neither is evidence of a person.
   It is also bound to everything the window showed when the step was asked for, and any step delivered to that app ends it.
   The first version did not say so, and then an agent could get "press Send" approved and change the amount before it presses.
   The price is that a window with a clock in it loses its approvals.
+  "Showed" means what a read gives: a change in rows of a long list that are not read goes unnoticed.
   `approve` delivers nothing: the caller sends the same step again, and the engine checks all of this once more right before the delivery.
   It works once and expires 5 minutes after the step was asked for, whether the Mac slept or not.
   If the target is gone, changed or ambiguous, the approval is void.
