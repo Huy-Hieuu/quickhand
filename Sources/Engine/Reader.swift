@@ -64,9 +64,11 @@ public final class Reader<T: Tree> {
     public func read(window: T.Handle, from: T.Handle? = nil, budget: Budget = Budget()) -> Reading {
         let start = DispatchTime.now().uptimeNanoseconds
         walks += 1
+        let timeouts = tree.timeouts
         var walk = Walk(deadline: start + UInt64(budget.seconds * 1e9), nodes: budget.nodes)
         visit(from ?? window, 0, nil, 0, &walk)
         bind(&walk, window)
+        if tree.timeouts > timeouts { walk.reading.stopped = "the app did not answer" }
         walk.reading.milliseconds = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6
         return walk.reading
     }

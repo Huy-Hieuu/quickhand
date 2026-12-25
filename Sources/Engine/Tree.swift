@@ -32,6 +32,8 @@ public enum Value: Equatable {
 /// The app side of a read. The live one calls the Accessibility API, the tests use a tree in memory.
 public protocol Tree {
     associatedtype Handle: Hashable
+    /// Calls that got no answer in time, so a walk can say that it may have missed something (R15).
+    var timeouts: Int { get }
     func look(_ handle: Handle) -> Look
     func value(_ handle: Handle) -> Value?
     /// Children on screen where the element can tell (tables, outlines, lists), else all, with the full count.

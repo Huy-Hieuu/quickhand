@@ -23,11 +23,61 @@ What exists today:
 - `bench/`: two small measurement scripts and their raw results.
 - `bench/fixtures/`: our own test apps (a form, a 5,000 row list, a simulated user's window), each logging what really happened to it.
   `python3 bench/tests/test_fixtures.py` builds and checks them, with no permission needed.
-- `bench/run.py` and `bench/tools.py`: the benchmark harness and one adapter per compared tool.
-  It has not produced a comparison yet, because that needs the Accessibility permission.
+- `bench/run.py` and `bench/tools.py`: the benchmark harness and one adapter per compared tool, see "Run the read-only measurement".
 
 No claim of speed or token savings is made yet.
 Those claims wait for the benchmark described in `docs/spec.md`.
+
+## Run the read-only measurement
+
+It reads two windows of our own fixture apps and nothing else.
+It never types, clicks or takes a screenshot.
+
+You need an Apple silicon Mac with macOS 15 or later, the command line tools (`xcode-select --install`), and Python 3.9 or later.
+The terminal app you use needs the Accessibility permission: System Settings, Privacy & Security, Accessibility.
+Quit and reopen the terminal after giving it.
+The screen has to stay unlocked during the run.
+
+1. Get the source, as a clone or as a tarball.
+
+```
+git clone https://github.com/Huy-Hieuu/quickhand.git && cd quickhand
+```
+
+```
+curl -L https://github.com/Huy-Hieuu/quickhand/archive/refs/heads/main.tar.gz | tar xz && cd quickhand-main
+```
+
+2. Build everything and check the permission.
+   It has to print `"accessibility":true` and `"screen_locked":false`.
+
+```
+./build.sh && ./bench/fixtures/build.sh && .build/fixtures/QHForm.app/Contents/MacOS/QHForm preflight
+```
+
+3. Run quickhand only: through the CLI, over a kept connection, and as a fresh process per call.
+
+```
+python3 bench/run.py --name quickhand-read --read-only --tools quickhand
+```
+
+4. Get the other tools at pinned versions into `.build/tools`, then run all of them.
+   Two of them are built from source and need `cargo`. Without it they are skipped and listed as not measured.
+
+```
+./bench/get_tools.sh
+python3 bench/run.py --name all-read --read-only
+```
+
+For a first look, add `--reps 20 --warmup 3 --cold 3`.
+The harness opens and closes the fixture windows by itself, behind the window you use.
+To see them on their own: `open -g .build/fixtures/QHForm.app` and `open -g .build/fixtures/QHList.app`.
+
+Results land in `bench/results/<date>-<name>/`: `summary.md` has the tables, `ops.jsonl` one line per repetition, and `meta.json` the versions and everything that was not measured.
+Rows are written as they happen, so a killed run keeps them.
+A failed row carries the start of what the tool answered.
+A call over 10 s is recorded as too slow and that operation is dropped for that tool (`--limit`).
+A tool spends at most 60 s on one operation of one fixture and then keeps the repetitions it has (`--budget`).
 
 ## Aims
 

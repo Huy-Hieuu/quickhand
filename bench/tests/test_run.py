@@ -1,5 +1,5 @@
 """The harness, checked without any permission: real processes for the transports, stand-ins for the tool and the fixture."""
-import argparse, json, os, sys, tempfile, unittest
+import argparse, json, os, subprocess, sys, tempfile, unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import run, tools
@@ -25,6 +25,7 @@ class FakeFixture:
         before, self.fields = self.fields, {"Reference": ""}
         return before
     def change(self): self.count += 1
+    def settle(self): pass
     def events(self):
         out, self.pending = self.pending, []
         return out
@@ -83,7 +84,7 @@ class Harness(unittest.TestCase):
         dead.start = lambda app, pid: 1 / 0
         record = lambda tool, kind, op, phase, row: rows.append(
             {"tool": tool.name, "mode": tool.mode, "fixture": kind, "op": op, "phase": phase, **row})
-        run.bench([good, bad, dead], fixture, "form", argparse.Namespace(reps=2, warmup=1, cold=1), record, skipped)
+        run.bench([good, bad, dead], fixture, "form", argparse.Namespace(reps=2, warmup=1, cold=1, budget=60), record, skipped)
         self.assertEqual(len(rows), 2 * 6 * 2 + 2)
         self.assertEqual(good.starts, 2)
         self.assertEqual(len(skipped), 1)
@@ -100,9 +101,93 @@ class Harness(unittest.TestCase):
             name, mode = "reader", "x"
             def __init__(self): pass
             def read(self): return tools.Reply("Archive Article 1", 1)
-        run.bench([ReadOnly()], tool.f, "form", argparse.Namespace(reps=1, warmup=0, cold=0), lambda *a: rows.append(a), skipped)
+        run.bench([ReadOnly()], tool.f, "form", argparse.Namespace(reps=1, warmup=0, cold=0, budget=60), lambda *a: rows.append(a), skipped)
         self.assertEqual([r[2] for r in rows], ["read", "change"])
         self.assertEqual(skipped, ["reader (x) on form: cannot do find, press, type, value yet"])
+
+    def test_a_slow_call_is_cut_off_and_named(self):
+        old, tools.limit = tools.limit, 0.3
+        self.addCleanup(setattr, tools, "limit", old)
+        with self.assertRaises(tools.TooSlow): tools.run(["/bin/sleep", "5"], dict(os.environ))
+        silent = tools.Mcp([sys.executable, "-c", SERVER.replace('if "id" not in m', 'if m["method"] == "tools/call": import time; time.sleep(5)\n    if "id" not in m')], dict(os.environ))
+        with self.assertRaises(tools.TooSlow): silent.call("x", who="y")
+        silent.close()
+
+        fixture, rows, notes = FakeFixture(), [], []
+        slow, good = FakeTool(fixture, "slow"), FakeTool(fixture)
+        slow.find = lambda label: tools.run(["/bin/sleep", "5"], dict(os.environ))
+        run.bench([slow, good], fixture, "list", argparse.Namespace(reps=3, warmup=1, cold=0, budget=60),
+                  lambda t, k, o, p, r: rows.append((t.mode, o, r["ok"], r.get("too_slow"))), notes)
+        self.assertEqual([r for r in rows if r[:2] == ("slow", "find")], [("slow", "find", False, True)])
+        self.assertEqual(len([r for r in rows if r[:2] == ("honest", "find")]), 3)
+        self.assertEqual((slow.starts, good.starts), (2, 1))
+        self.assertEqual(notes, ["fake (slow) on list: find is too slow: no answer in 0.3 s, dropped"])
+
+    def test_a_tool_that_fails_to_start_is_stopped_again(self):
+        fixture, notes, stopped, rows = FakeFixture(), [], [], []
+        bad, good = FakeTool(fixture, "bad"), FakeTool(fixture)
+        def fail(app, pid): raise tools.TooSlow
+        bad.start, bad.stop = fail, lambda: stopped.append("bad")
+        run.bench([bad, good], fixture, "list", argparse.Namespace(reps=1, warmup=0, cold=0, budget=60), lambda t, *a: rows.append(t.mode), notes)
+        self.assertEqual((stopped, set(rows)), (["bad"], {"honest"}))
+        self.assertIn("fake (bad) on list: did not start, too slow", notes[0])
+
+    def test_the_time_budget_keeps_what_it_has(self):
+        fixture, rows, notes = FakeFixture(), [], []
+        tool = FakeTool(fixture)
+        run.bench([tool], fixture, "list", argparse.Namespace(reps=5, warmup=0, cold=0, budget=0), lambda *a: rows.append(a), notes)
+        self.assertEqual(len(rows), 3)
+        self.assertIn("find used up its 0 s after 1 of 5 repetitions", notes[-1])
+
+    def test_failures_say_what_the_tool_said_without_paths(self):
+        tool = FakeTool(FakeFixture())
+        tool.read = lambda: tools.Reply("cannot open /tmp/x.sock now", 1, failed=True)
+        self.assertEqual(run.attempt(tool, tool.f, "form", "read")["said"], "cannot open PATH now")
+
+    def test_a_killed_run_keeps_its_rows_and_read_only_never_acts(self):
+        """main() itself, with stand-ins for the builds, the permission and the fixture."""
+        code = """
+import os, signal, sys
+sys.path[:0] = [sys.argv[1] + "/bench", sys.argv[1] + "/bench/tests"]
+import run, test_run, tools
+run.ROOT, number = sys.argv[2], int(sys.argv[3])
+import types
+run.subprocess = types.SimpleNamespace(DEVNULL=None, run=lambda *a, **k: None, check_output=lambda *a, **k: "M")
+run.preflight = lambda: {"accessibility": True, "screen_locked": False, "screen_recording": True}
+calls = []
+class F(test_run.FakeFixture):
+    def __init__(self, *a): super().__init__()
+    def close(self): pass
+class T(test_run.FakeTool):
+    bin = "/bin/sh"
+    def __init__(self, *a): super().__init__(None)
+    def start(self, app, pid): self.f = fixture
+    def version(self): return "1"
+    def read(self):
+        calls.append("read")
+        if len(calls) == 6: os.kill(os.getpid(), number)
+        return super().read()
+class Shot(T): mode = "with screenshot"
+fixture = F()
+run.Fixture = lambda *a: fixture
+tools.ALL = [T, Shot]
+sys.argv = ["run.py", "--name", "t", "--read-only", "--reps", "50", "--warmup", "0", "--fixtures", "form"]
+run.main()
+"""
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        for sig, has_summary in [(15, True), (9, False)]:
+            with tempfile.TemporaryDirectory() as tmp:
+                ran = subprocess.run([sys.executable, "-c", code, root, tmp, str(sig)], capture_output=True, text=True, timeout=20)
+                self.assertTrue(os.path.exists(tmp + "/bench/results"), ran.stderr)
+                self.assertNotEqual(ran.returncode, 0)
+                [directory] = os.listdir(tmp + "/bench/results")
+                files = os.listdir(f"{tmp}/bench/results/{directory}")
+                self.assertEqual("summary.md" in files, has_summary, sig)
+                self.assertIn("meta.json", files)
+                with open(f"{tmp}/bench/results/{directory}/ops.jsonl") as f: rows = [json.loads(line) for line in f]
+                self.assertEqual({r["op"] for r in rows}, {"read", "change", "find"})
+                self.assertEqual({r["mode"] for r in rows}, {"honest"})
+                self.assertTrue(3 < len(rows) < 50, len(rows))
 
     def test_percentile(self):
         self.assertEqual([run.percentile(range(1, 101), p) for p in (0, 50, 95, 100)], [1, 51, 95, 100])

@@ -1,7 +1,9 @@
 import ApplicationServices
 
 /// The live tree. Reads only: nothing here performs an action or writes an attribute.
-public struct AXTree: Tree {
+public final class AXTree: Tree {
+    public private(set) var timeouts = 0
+
     private static let first = [
         kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXIdentifierAttribute, kAXEnabledAttribute,
         kAXFocusedAttribute, kAXSelectedAttribute, kAXExpandedAttribute, kAXPositionAttribute, kAXSizeAttribute,
@@ -19,7 +21,7 @@ public struct AXTree: Tree {
         var raw: CFArray?
         switch AXUIElementCopyMultipleAttributeValues(handle, Self.first, AXCopyMultipleAttributeOptions(), &raw) {
         case .success: break
-        case .cannotComplete: return .noAnswer
+        case .cannotComplete: timeouts += 1; return .noAnswer
         default: return .dead
         }
         // A missing attribute comes back as an error value, which no cast below accepts.
@@ -62,19 +64,24 @@ public struct AXTree: Tree {
             return (shown, max(shown.count, count(handle, all)))
         }
         var some: CFArray?
-        guard AXUIElementCopyAttributeValues(handle, kAXChildrenAttribute as CFString, 0, Self.most, &some) == .success,
+        guard answered(AXUIElementCopyAttributeValues(handle, kAXChildrenAttribute as CFString, 0, Self.most, &some)),
               let shown = some as? [AXUIElement] else { return ([], 0) }
         return (shown, shown.count < Self.most ? shown.count : max(shown.count, count(handle, kAXChildrenAttribute)))
     }
 
     private func count(_ handle: AXUIElement, _ name: String) -> Int {
         var n: CFIndex = 0
-        AXUIElementGetAttributeValueCount(handle, name as CFString, &n)
+        _ = answered(AXUIElementGetAttributeValueCount(handle, name as CFString, &n))
         return n
     }
 
     func attribute(_ handle: AXUIElement, _ name: String) -> AnyObject? {
         var value: AnyObject?
-        return AXUIElementCopyAttributeValue(handle, name as CFString, &value) == .success ? value : nil
+        return answered(AXUIElementCopyAttributeValue(handle, name as CFString, &value)) ? value : nil
+    }
+
+    private func answered(_ error: AXError) -> Bool {
+        if error == .cannotComplete { timeouts += 1 }
+        return error == .success
     }
 }
