@@ -36,6 +36,8 @@ What exists today:
 - `bench/fixtures/web/`: the form once more as a web page in Electron, which ignores a value written from outside.
 - `bench/fixtures/browser.sh`: a pinned test browser for the same page, with an empty profile.
 - `bench/tasks.py`: scripted tasks that act on those windows, judged from their logs.
+- `bench/compare.py` and `bench/idioms.py`: the same tasks done by every tool in its own best way, counting calls and bytes.
+- `bench/background.py`: whether the work gets done and the person is left alone while they type. It takes the keyboard while it runs.
 - `bench/changes.py`: whether an app reports every change, which decides if a read may ask only for what changed. That is built and off.
 - `bench/run.py` and `bench/tools.py`: the benchmark harness and one adapter per compared tool, see "Run the read-only measurement".
 
