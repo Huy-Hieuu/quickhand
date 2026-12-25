@@ -1,6 +1,6 @@
 # Design
 
-Status: design only, no engine code yet.
+Status: the read core exists, the engine process does not yet.
 Evidence for every choice is in `research.md`.
 Numbers the design must reach, and the results that would prove it wrong, are in `spec.md`.
 
@@ -108,11 +108,15 @@ Peekaboo's three runtimes and its rules for which one owns a snapshot show where
 **Cost.** One extra hop, a few milliseconds per call for the CLI because of process start.
 MCP calls reuse one connection and pay no start.
 
-### D4. A read is a bounded, visible-only walk with one call per node
+### D4. A read is a bounded, visible-only walk with at most two calls per node
 
 **Chosen.**
 
-- One `AXUIElementCopyMultipleAttributeValues` call per node for role, subrole, title, description, value, identifier, enabled, focused, position, size and children.
+- One `AXUIElementCopyMultipleAttributeValues` call per node for role, subrole, title, description, identifier, enabled, focused, selected, expanded, position and size.
+- A second call only where the role needs it: the value of a field, a checkbox or a text, or the children of a container.
+  The first plan was one call for everything.
+  It would have read the value of a secure field before knowing that the field is secure, and it would have fetched 5,000 row handles before knowing that the element is a table.
+  The cost of the second call is not measured yet.
 - A walk covers one window, not one app.
 - Children whose frame lies outside the window or outside their scroll area are not entered.
   Tables, outlines and lists are read through their visible rows.
@@ -131,7 +135,7 @@ The reply names how many rows or children were skipped so the agent knows there 
 ### D5. Refs are kept handles, checked on use, with a description as the fallback
 
 **Chosen.** A ref is a short id such as `e12`.
-The engine maps it to the kept element handle plus a fingerprint: role, identifier when present, label, and the chain of labeled ancestors.
+The engine maps it to the kept element handle plus a fingerprint: role, identifier when present, and label.
 The value is not part of the fingerprint, so typing into a field does not change its ref.
 The same element gets the same ref on every read while the engine lives.
 A ref is never reused for another element in the same window.
@@ -139,16 +143,21 @@ A ref is never reused for another element in the same window.
 On every use the engine does one cheap read of the handle.
 
 - The handle answers and the fingerprint still matches: act.
-- The handle is dead: search the current tree for the fingerprint.
-  Exactly one match: rebind the ref and act.
-  Zero or several: refuse with `stale`, and include the candidates as lines so the agent can choose without another call.
+- The handle is dead, or it now describes something else: refuse with `stale`, and include the elements that look like it as lines, each with its own ref, so the agent can choose without another call.
+
+The first plan moved the ref to a single matching element.
+That was dropped.
+A walk is bounded, so a second match can sit in the part that was not read, and one match on screen does not prove there is only one.
+A read that moved a ref would also hand the guess to the next action without the agent seeing it.
 
 **Why.** Per snapshot indices force a new read before every action and can hit the wrong element.
 axle's source records a Minimize pressed on the wrong window that way.
 A kept handle is the cheapest correct identity the system offers.
-The description fallback covers handles that die when a web view rebuilds its nodes and covers an engine restart.
+The candidates cover handles that die when a web view rebuilds its nodes.
 
 **Cost.** Memory for kept handles, bounded per window and dropped when the window closes.
+A web view that rebuilds its nodes shows them as removed and added, which makes that diff longer.
+How often that happens is measured on F3 and F4.
 
 ### D6. Notifications drive waiting first, and tree updates only if measurement supports it
 
@@ -190,14 +199,14 @@ It keeps one "last shown" set of lines per window per client, which is small.
 **Chosen.** Plain text, one element per line, no JSON on the read path.
 
 ```
-window w1 "Invoice 0042" app=Fixture
- e3 button "Back"
- e4 field "Customer" ="Ada Example"
+e1 window "Invoice 0042"
+ e2 button "Back"
+ e3 field "Customer" ="Ada Example"
  e5 field "Amount" ="" focused
  e6 checkbox "Paid" =off
  e7 popup "Currency" ="EUR"
  e8 button "Send" disabled
- list "Lines" 3 of 240 rows shown
+ e4 list "Lines" 3 of 240 rows shown
   e9 row "Paper A4" "12" "3.10"
   e10 row "Ink black" "2" "19.00"
   e11 row "Stapler" "1" "7.50"
@@ -210,13 +219,14 @@ A diff uses the same lines.
 ~ e5 field "Amount" ="12.50"
 ~ e8 button "Send"
 + e12 text "Total 46.20"
-(2 changed, 1 added, 0 removed, 8 unchanged)
+(2 changed, 1 added, 0 removed, 12 elements, 237 rows not shown, 31 ms)
 ```
 
 Rules.
 
 - Only elements that can be acted on or that carry text are printed.
-  A container is printed only when it has a label, and then it costs one line.
+  A container is printed only when it has a label or hides rows, and then it costs one line with a ref, so it can be scrolled or read alone.
+- A role the engine does not know is not printed, because the role is text from the other app too.
 - Text that came from the screen is always inside double quotes, with quotes, backslashes and line breaks escaped, and cut at a stated length.
   Everything outside quotes is written by the engine.
   So screen content cannot imitate an engine line, a ref or a verdict.

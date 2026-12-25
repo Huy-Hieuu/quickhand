@@ -1,6 +1,6 @@
 # Specification
 
-Status: design only, no engine code yet.
+Status: the read core exists (R11 to R21), the engine process does not yet.
 This document says what to build, what numbers it must reach, how those numbers are measured, and which results would prove the design wrong.
 The reasons are in `design.md` and the evidence in `research.md`.
 
@@ -72,13 +72,15 @@ The format is defined in `design.md`, D8.
 
 - **R11.** One element per line: ref, role, quoted label, `=` quoted value when it has one, then flags from the set `focused`, `disabled`, `selected`, `expanded`, `collapsed`, `secure`.
 - **R12.** Every string that came from another app is inside double quotes with `"`, `\`, line breaks and control characters escaped.
-  No engine keyword, ref, verdict or id ever appears inside quotes by the engine's own doing, and no screen text ever appears outside them.
-- **R13.** A value longer than 120 characters is cut and marked.
+  Format characters that hide or reverse text are escaped too.
+  No engine keyword, ref, verdict or id ever appears inside quotes by the engine's own doing, and no screen text ever appears outside them, the role included.
+- **R13.** A text longer than 120 characters is cut, and the mark with the full length stands outside the quotes.
   `see <ref> --full` returns it whole.
-- **R14.** The value of a secure field is never read.
+- **R14.** The value of a secure field is never asked for, so role and subrole are read before any value.
   The line shows the flag `secure` and no value.
 - **R15.** The last line states counts and the walk time, and says when the walk stopped at its time or node budget and how many rows or children were not shown.
-- **R16.** `see` on a window this client has seen before returns a diff by default: `~` changed, `+` added, `-` removed, then one line of counts.
+- **R16.** `see` on a window this client has seen before returns a diff by default: `~` changed, `+` added, `-` with the refs that are gone, then one line of counts.
+  When the full block is shorter, the full block is returned.
   `--all` returns the full block.
   A diff with no change is one line.
 - **R17.** `find` returns at most 8 lines, best match first, in the same line format.
@@ -86,10 +88,9 @@ The format is defined in `design.md`, D8.
 ### 3.5 Refs
 
 - **R18.** The same element keeps the same ref for as long as the engine lives and the element exists.
-- **R19.** A ref is checked on every use with one read of its handle and a comparison of its fingerprint (role, identifier, label, labeled ancestors, never the value).
-- **R20.** A dead handle is re-found by fingerprint in the current tree.
-  One match rebinds the ref.
-  Zero or several matches return `stale` with the candidate lines.
+- **R19.** A ref is checked on every use with a read of its handle and a comparison of its fingerprint (role, identifier, label, never the value).
+- **R20.** A dead handle, or one whose fingerprint changed, returns `stale` with up to 8 lines that look like it, each with its own ref.
+  A ref is never moved to another element, not even to a single match (see `design.md`, D5).
 - **R21.** The engine never acts on a ref it could not verify.
 
 ### 3.6 Steps of `act`
