@@ -53,6 +53,25 @@ extension AXTree {
         return AXValueGetValue(now as! AXValue, .cfRange, &got) && got.location == length && got.length == 0
     }
 
+    public func scroll(_ handle: AXUIElement, _ direction: String, _ pages: Int) -> Delivery {
+        let action = "AXScroll\(direction.capitalized)ByPage"
+        var at = handle
+        for _ in 0..<20 {
+            var names: CFArray?
+            if AXUIElementCopyActionNames(at, &names) == .success, (names as? [String])?.contains(action) == true {
+                for page in 0..<pages {
+                    let result = delivery(AXUIElementPerformAction(at, action as CFString))
+                    // Refused half way is no longer "nothing happened".
+                    if result != .done { return page == 0 ? result : .unknown }
+                }
+                return .done
+            }
+            guard let parent = attribute(at, kAXParentAttribute), CFGetTypeID(parent) == AXUIElementGetTypeID() else { break }
+            at = parent as! AXUIElement
+        }
+        return .refused("nothing around it can scroll \(direction)")
+    }
+
     private func settable(_ handle: AXUIElement, _ name: String) -> Bool {
         var yes: DarwinBoolean = false
         return AXUIElementIsAttributeSettable(handle, name as CFString, &yes) == .success && yes.boolValue
@@ -76,9 +95,9 @@ extension AXTree {
         kAXSelectedTextChangedNotification,
     ]
 
-    /// Runs the step and waits until the app is quiet: no notification for 30 ms, at most 1.5 s (R23).
+    /// Runs the step and waits until the app is quiet: no notification for 30 ms, and no longer than the step allows (R23).
     /// After posted events the first notification may take up to 300 ms, because posting says nothing about arriving.
-    public func settled(_ window: AXUIElement, late: Bool, _ body: () -> Delivery) -> Delivery {
+    public func settled(_ handle: AXUIElement, late: Bool, limit: Int, _ body: () -> Delivery) -> Delivery {
         let ms: UInt64 = 1_000_000
         var pid = pid_t(), made: AXObserver?
         let heard = Heard()
@@ -87,7 +106,7 @@ extension AXTree {
             heard.last = DispatchTime.now().uptimeNanoseconds
             heard.any = true
         }
-        guard AXUIElementGetPid(window, &pid) == .success, AXObserverCreate(pid, callback, &made) == .success, let observer = made else {
+        guard AXUIElementGetPid(handle, &pid) == .success, AXObserverCreate(pid, callback, &made) == .success, let observer = made else {
             let result = body()
             usleep(late ? 300_000 : 100_000)     // deaf, so a fixed wait has to do
             return result
@@ -103,7 +122,7 @@ extension AXTree {
         heard.last = start
         heard.any = false
         while true {
-            let now = DispatchTime.now().uptimeNanoseconds, end = min(heard.last + (late && !heard.any ? 300 : 30) * ms, start + 1500 * ms)
+            let now = DispatchTime.now().uptimeNanoseconds, end = min(heard.last + (late && !heard.any ? 300 : 30) * ms, start + UInt64(limit) * ms)
             if now >= end { break }
             CFRunLoopRunInMode(.defaultMode, Double(end - now) / 1e9, true)
         }

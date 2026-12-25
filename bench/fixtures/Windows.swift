@@ -69,6 +69,7 @@ class Fixture: NSObject {
     }
 
     func clear() {}
+    func show() { window.makeKeyAndOrderFront(nil) }
 
     func menuItem() { Log.write("menu", ["target": "Export"]) }
     func selfTest() {}
@@ -235,7 +236,11 @@ final class ListFixture: Fixture, NSTableViewDataSource, NSTableViewDelegate {
         scroll.hasVerticalScroller = true
         scroll.documentView = table
         add(scroll, "stock")
+        scroll.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
     }
+
+    @objc private func scrolled() { Log.write("scroll", ["first": table.rows(in: table.visibleRect).location + 1]) }
 
     static func name(_ row: Int) -> String {
         let n = row + 1
@@ -255,7 +260,45 @@ final class ListFixture: Fixture, NSTableViewDataSource, NSTableViewDelegate {
         if table.selectedRow >= 0 { Log.write("select", ["target": Self.name(table.selectedRow)]) }
     }
 
-    override func selfTest() { table.selectRowIndexes([4320], byExtendingSelection: false) }
+    override func selfTest() {
+        table.selectRowIndexes([4320], byExtendingSelection: false)
+        table.scrollRowToVisible(99)
+    }
+}
+
+/// F5. Three windows whose titles start the same. Every event says which one it came from.
+final class TripleFixture: Fixture, NSTextFieldDelegate {
+    private var windows: [FixtureWindow] = []
+    private var memos: [NSTextField] = []
+
+    init() {
+        super.init(title: "Ledger north", size: NSSize(width: 340, height: 130))
+        for (i, name) in ["north", "south", "west"].enumerated() {
+            let window = i == 0 ? self.window : FixtureWindow(title: "Ledger " + name, size: NSSize(width: 340, height: 130))
+            window.setFrameOrigin(NSPoint(x: 80 + i * 40, y: 120 + i * 160))
+            let memo = NSTextField(frame: NSRect(x: 80, y: 84, width: 240, height: 24))
+            exposed(memo).setAccessibilityLabel("Memo")
+            let stamp = NSButton(title: "Stamp", target: self, action: #selector(stamped))
+            stamp.frame = NSRect(x: 20, y: 40, width: 100, height: 30)
+            [label("Memo", NSRect(x: 20, y: 86, width: 60, height: 20)), memo, stamp].forEach { window.contentView!.addSubview($0) }
+            windows.append(window)
+            memos.append(memo)
+        }
+    }
+
+    override func show() {
+        windows.dropFirst().forEach { $0.orderFront(nil) }
+        super.show()
+    }
+
+    override var contents: [String: String] { Dictionary(uniqueKeysWithValues: zip(windows.map(\.title), memos.map(\.stringValue))) }
+    override func clear() { memos.forEach { $0.stringValue = "" } }
+    @objc private func stamped(_ button: NSButton) { Log.write("action", ["target": "Stamp", "window": button.window!.title]) }
+
+    override func selfTest() {
+        (windows[1].contentView!.subviews.last as! NSButton).performClick(nil)
+        memos[2].stringValue = "west only"
+    }
 }
 
 /// F7. The simulated user's window: logs every character that arrives and, through FixtureWindow, every loss of key status.

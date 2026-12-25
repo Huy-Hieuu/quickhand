@@ -6,7 +6,7 @@ public struct Reply: Codable, Equatable {
 
 /// One error line: a code from the closed list of spec 3.7, a plain reason, then the next useful call (R30).
 struct Failure: Error {
-    enum Code: String { case no_permission, screen_locked, out_of_scope, refused, not_found, stale, timeout, app_not_responding, no_tree, bad_request }
+    enum Code: String { case no_permission, screen_locked, out_of_scope, refused, not_found, ambiguous, stale, timeout, app_not_responding, no_tree, bad_request }
     var code: Code, reason: String
     init(_ code: Code, _ reason: String) { self.code = code; self.reason = reason }
 }
@@ -28,7 +28,7 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
     public func answer(_ args: [String], client: String) -> Reply {
         do {
             let args = try Arguments(args)
-            return args.verb == "act" ? try act(args, client) : Reply(ok: true, text: try run(args, client))
+            return args.verb == "act" ? try act(args.words, client) : Reply(ok: true, text: try run(args, client))
         }
         catch let error as Failure { return Reply(ok: false, text: "\(error.code.rawValue) \(error.reason)") }
         catch { return Reply(ok: false, text: "bad_request") }
@@ -45,12 +45,12 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
         case "find":
             try args.only(1, ["app", "window", "role"])
             guard let query = args.words.first, !query.isEmpty else { throw Failure(.bad_request, "find needs a text") }
-            let (window, _) = try target(args)
+            let (window, note) = try target(args)
             let reading = try read(window)
             let lines = Engine.find(query, role: args["role"], in: reading)
             // "Not there" is only true of a whole window.
             if lines.isEmpty, reading.stopped != nil { throw Failure(.timeout, "no match so far, and it may still exist: \(reading.footer)") }
-            return (lines.map { $0.text() } + ["(\(lines.count) shown of \(reading.footer))"]).joined(separator: "\n")
+            return (lines.map { $0.text() } + ["(\(lines.count) shown of \(reading.footer))"] + (note.map { [$0] } ?? [])).joined(separator: "\n")
         default: throw Failure(.bad_request, "unknown verb, use apps, see, find or act")
         }
     }
@@ -117,13 +117,19 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
         return reading
     }
 
+    /// The running apps with that name, bundle id or pid, at least one.
+    func apps(_ name: String) throws -> [App] {
+        let wanted = name.lowercased()
+        let matches = desktop.apps().filter { $0.name.lowercased() == wanted || $0.bundle.lowercased() == wanted || String($0.pid) == wanted }
+        if matches.isEmpty { throw Failure(.not_found, "no running app \(quote(name)) with a window, see: quickhand apps") }
+        return matches
+    }
+
     /// The window a read is about. A read never fails because there are several (R9), it says which one it took.
     private func target(_ args: Arguments) throws -> (T.Handle, String?) {
         guard let name = args["app"] else { throw Failure(.bad_request, "--app is missing, see: quickhand apps") }
         try permitted()
-        let wanted = name.lowercased(), running = desktop.apps()
-        let matches = running.filter { $0.name.lowercased() == wanted || $0.bundle.lowercased() == wanted || String($0.pid) == wanted }
-        guard let app = matches.first else { throw Failure(.not_found, "no running app \(quote(name)) with a window, see: quickhand apps") }
+        let matches = try apps(name), app = matches[0]
         try inScope(app)
         guard let windows = desktop.windows(of: app) else { throw Failure(.app_not_responding, "try again") }
         prune()
@@ -170,6 +176,8 @@ struct Arguments {
     init(_ args: [String]) throws {
         var rest = args[...]
         verb = rest.popFirst() ?? ""
+        // The steps of `act` are read by position, so nothing in them is taken for an option too early.
+        if verb == "act" { words = Array(rest); return }
         while let arg = rest.popFirst() {
             // After "--" everything is a word, so a text to find may start with dashes.
             if arg == "--" { words += rest; break }

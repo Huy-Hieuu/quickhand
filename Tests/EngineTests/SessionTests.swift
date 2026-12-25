@@ -7,6 +7,8 @@ final class FakeDesktop: Desktop {
     func windows(of app: App) -> [Int]? { open[app.pid] }
     var owners: [Int: App] = [:], front: Int32 = 1, back: [Int32] = []
     func isMain(_ window: Int, of app: App) -> Bool { open[app.pid]?.first == window }
+    var menu: Int?
+    func menuBar(of app: App) -> Int? { menu }
     func isFront(_ app: App) -> Bool { front == app.pid }
     func top() -> Int32? { front }
     func bringBack(_ pid: Int32) -> Bool { front = pid; back.append(pid); return true }

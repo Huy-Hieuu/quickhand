@@ -53,6 +53,8 @@ public struct Policy {
     /// Why a step is sensitive (R33), or nil. A label can only ever make a step sensitive, never allowed.
     func sensitive(_ step: Step, _ line: Line, _ facts: Facts) -> String? {
         if facts.subrole == "AXSecureTextField" { return "secure" }
+        // It shows more and changes nothing, and most lists have no label.
+        if step.verb == .scroll { return nil }
         if step.verb == .key, let why = step.chord!.sensitive(on: line.kind) { return why }
         // The title of a window names a document and not what a key does.
         if step.verb == .key && line.kind == .window { return nil }
@@ -64,6 +66,14 @@ public struct Policy {
         if let verb = verbs.first(where: { verb in names.contains { Self.letters($0).contains(verb) } }) { return verb }
         if step.verb == .set || step.verb == .type, line.kind == .field, step.value!.contains(where: \.isNewline) { return "line-break" }
         return nil
+    }
+
+    /// The same for a menu item, whose whole path counts, and which can also be destructive in ways a button rarely is.
+    func sensitive(menu path: [String], _ facts: Facts) -> String? {
+        let destructive = ["trash", "empty", "discard", "clear", "reset", "revert", "quit", "logout", "restart", "shutdown", "services"]
+        let names = path + [facts.title, facts.description, facts.identifier]
+        if Self.letters(facts.title).isEmpty { return "unlabeled" }
+        return (verbs + destructive).first { verb in names.contains { Self.letters($0).contains(verb) } }
     }
 
     /// Small letters and digits alone: no space, no sign, and nothing invisible that could split a word.

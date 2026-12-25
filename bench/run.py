@@ -17,7 +17,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEXT = "ABCDEFGHIJ0123456789"
 OPS = {"form": ["read", "change", "find", "press", "type", "value"], "list": ["read", "change", "find"]}
 OPS["web"] = OPS["browser"] = OPS["form"]
-APPS = {"form": "QHForm", "list": "QHList", "web": "QHWeb", "browser": "QHBrowser"}
+APPS = {"form": "QHForm", "list": "QHList", "web": "QHWeb", "browser": "QHBrowser", "triple": "QHTriple"}
 BUILDS = {"web": "bench/fixtures/web/build.sh", "browser": "bench/fixtures/browser.sh"}
 BUNDLES = {k: "dev.quickhand.fixture." + k for k in APPS}
 # What to look for, and the label it is part of. A tool that finds nothing often repeats the query, which must not count as found.

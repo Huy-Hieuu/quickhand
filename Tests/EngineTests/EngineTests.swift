@@ -47,7 +47,7 @@ final class FakeTree: Tree {
         return answer
     }
     func select(_ h: Int) -> Delivery { did.append("select \(h)"); nodes[h]!.facts.selected = true; return answer }
-    func settled(_ window: Int, late: Bool, _ body: () -> Delivery) -> Delivery { body() }
+    func settled(_ handle: Int, late: Bool, limit: Int, _ body: () -> Delivery) -> Delivery { body() }
 
     /// The focus, a cursor that is always at the end, and keys that land in the element with the focus.
     var canPost = true, canInsert = true, takesFocus = true, onFocus = {}, typed: [Key] = [], keepsKeys = true, onKeys = {}
@@ -63,6 +63,8 @@ final class FakeTree: Tree {
         if takesFocus { nodes.forEach { $0.value.facts.focused = $0.key == h } }
         return .done
     }
+    func scroll(_ h: Int, _ direction: String, _ pages: Int) -> Delivery { did.append("scroll \(h) \(direction) \(pages)"); onScroll(); return answer }
+    var onScroll = {}
     func cursorToEnd(_ h: Int) -> Bool { true }
     func post(_ keys: [Key], _ window: Int) -> Delivery {
         did.append("keys")

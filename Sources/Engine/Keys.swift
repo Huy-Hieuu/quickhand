@@ -55,10 +55,10 @@ extension AXTree {
     public var canPost: Bool { CGPreflightPostEventAccess() }
 
     /// Rung 2: key events to one process. The pointer, the front app and what the person types are not involved (R26, R27).
-    public func post(_ keys: [Key], _ window: AXUIElement) -> Delivery {
+    public func post(_ keys: [Key], _ handle: AXUIElement) -> Delivery {
         var pid = pid_t()
         // A state of its own, so a modifier the person holds down is not mixed in.
-        guard AXUIElementGetPid(window, &pid) == .success, let source = CGEventSource(stateID: .privateState) else { return .refused("its process cannot be told") }
+        guard AXUIElementGetPid(handle, &pid) == .success, let source = CGEventSource(stateID: .privateState) else { return .refused("its process cannot be told") }
         var codes: [String: UInt16] = [:]
         for code in (0..<128 as Range<UInt16>).reversed() {
             guard let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true) else { continue }

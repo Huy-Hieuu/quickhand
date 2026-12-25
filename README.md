@@ -5,7 +5,7 @@ It reads and operates apps through the accessibility tree, in the background, wi
 
 ## Status
 
-Early: it reads, and it can press, set, select, type and send a key, one step at a time, in the apps you allow.
+Early: it reads, and it can press, set, select, type, send keys, scroll and choose menu items, up to 16 steps per call, in the apps you allow.
 Those actions are tested against stand-ins only, and have not run on a live window yet.
 `./build.sh` builds `.build/Quickhand.app`, and the `quickhand` binary inside it is both the engine and its command line client.
 The engine needs the Accessibility permission, and until the build has a stable signature a rebuild loses it.
@@ -14,6 +14,7 @@ The engine needs the Accessibility permission, and until the build has a stable 
 quickhand see --app TextEdit
 quickhand find "Save" --app TextEdit
 quickhand act press e12
+quickhand act set e5 "12.50" expect e8 enabled then menu TextEdit "File" "Export as PDF..."
 ```
 
 An action needs your permission per app: a line `allow com.apple.TextEdit` in `~/Library/Application Support/quickhand/policy.txt`.

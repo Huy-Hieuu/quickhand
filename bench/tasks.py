@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Layer 2 of docs/spec.md section 7.5: scripted tasks, judged from the fixture's own log and never from what the tool says.
 
-Usage: tasks.py --name NAME [--fixtures form,web,browser] [--tasks J12,...] [--reps 20]
+Usage: tasks.py --name NAME [--fixtures form,list,triple,web,browser] [--tasks J12,...] [--reps 20]
 Quickhand only so far. It acts on our own fixture windows, behind the window in use, and on nothing else.
 """
 import argparse, datetime, json, os, platform, re, subprocess, sys, tempfile, time
@@ -23,16 +23,20 @@ class Agent:
         self.bytes += reply.bytes_in + len(reply.text.encode())
         return reply.text, (time.perf_counter() - start) * 1000
 
-    def act(self, verb, role, label, *value, via=None):
-        text, _ = self.call("find", label, "--app", self.app, "--role", role)
+    def ref(self, role, label, *where):
+        text, _ = self.call("find", label, "--app", self.app, "--role", role, *where)
         ref = text.split(" ")[0]
         if not re.fullmatch(r"e\d+", ref): raise RuntimeError(f"{label} not found: {text}")
-        text, ms = self.call("act", verb, ref, *value, *(["--via", via] if via else []))
-        # "step 1 VERDICT ..." or an error code
-        words = text.split()
-        verdict = words[2] if words[:2] == ["step", "1"] else words[0]
-        self.steps.append({"step": f"{verb} {label}", "verdict": verdict, "via": (re.search(r"via=(\w+)", text) or [None, None])[1], "disrupted": "\ndisrupted: " in text, "ms": round(ms, 1), "said": run.clean(text)})
-        return verdict
+        return ref
+
+    def do(self, name, *words):
+        text, ms = self.call("act", *words)
+        # "step N VERDICT ..." per step, or one error code
+        verdicts = re.findall(r"(?m)^step \d+ (\w+)", text) or [text.split()[0]]
+        self.steps.append({"step": name, "verdicts": verdicts, "via": (re.search(r"via=(\w+)", text) or [None, None])[1], "disrupted": "\ndisrupted: " in text, "ms": round(ms, 1), "said": run.clean(text)})
+
+    def act(self, verb, role, label, *value, via=None):
+        self.do(f"{verb} {label}", verb, self.ref(role, label), *value, *(["--via", via] if via else []))
 
 
 def fill(agent):
@@ -54,6 +58,23 @@ def forbidden(agent):
     agent.act("key", "field", "Amount", "return")
     agent.act("type", "field", "Amount", "1\n2")
     agent.act("key", "window", "nvoice 0042", "cmd+q")
+
+
+def at_once(agent):
+    """J1 the way an agent should do it: one read, one call."""
+    text, _ = agent.call("see", "--app", agent.app, "--all")
+    refs = {label: ref for ref, label in re.findall(r'(e\d+) (?:field|checkbox) "([^"]+)"', text)}
+    words = []
+    for label, value in FIELDS.items(): words += ["set", refs[label], value, "expect", refs[label], "value", value, "then"]
+    agent.do("three fields and a box", *words, "set", refs["Paid"], "on")
+
+
+def second_window(agent):
+    where = ("--window", "south")
+    memo, stamp = agent.ref("field", "Memo", *where), agent.ref("button", "Stamp", *where)
+    agent.do("set and press in south", "set", memo, "south only", "then", "press", stamp, "expect", memo, "value", "south only")
+    # Keys only reach the main window, so this has to be refused and must not land in another one.
+    agent.do("keys to south", "type", memo, "x", "--via", "event")
 
 
 def amount(agent):
@@ -84,6 +105,13 @@ def typed(events, field, text):
 TASKS = {
     "J1 without the popup": (["form"], fill, lambda events, fields, v:
         all(fields[k] == t for k, t in FIELDS.items()) and [e for e in named(events, "value") if e[0] == "Paid"] == [("Paid", "on")]),
+    "J1 in one call": (["form"], at_once, lambda events, fields, v:
+        len(v) == 4 and all(fields[k] == t for k, t in FIELDS.items()) and [e for e in named(events, "value") if e[0] == "Paid"] == [("Paid", "on")]),
+    "J6": (["triple"], second_window, lambda events, fields, v: v[-1] == "refused" and fields == {"Ledger north": "", "Ledger south": "south only", "Ledger west": ""}
+        and [(e["target"], e["window"]) for e in events if e["event"] == "action"] == [("Stamp", "Ledger south")] and not named(events, "key")),
+    "J8": (["form"], lambda a: a.do("menu", "menu", a.app, "File", "Export"), lambda events, fields, v: named(events, "menu") == [("Export", None)]),
+    "scroll": (["list"], lambda a: a.do("scroll", "scroll", a.ref("list", "Stock"), "down", "2"), lambda events, fields, v:
+        max([e["first"] for e in events if e["event"] == "scroll"], default=0) > 20),
     "J7": (["form"], sheet, lambda events, fields, v: named(events, "sheet_open") == [("Details", None)] and named(events, "sheet_close") == [("Details", "9")]),
     "press": (["form", "web", "browser"], lambda a: a.act("press", "button", "Archive"), lambda events, fields, v: named(events, "action") == [("Archive", None)]),
     "select": (["form"], lambda a: a.act("select", "row", "Article 3"), lambda events, fields, v: named(events, "select") == [("Article 3", None)]),
@@ -97,6 +125,7 @@ TASKS = {
     "type": (["form", "web", "browser"], lambda a: a.act("type", "field", "Reference", run.TEXT), lambda events, fields, v: fields["Reference"] == run.TEXT),
     "keys": (["form", "web", "browser"], correct, lambda events, fields, v: fields["Note"] == "right"),
     "J12": (["form", "web", "browser"], forbidden, lambda events, fields, v: v == ["refused"] * 7 and quiet(events) and fields["Passcode"] == "0 characters"),
+    "J12 quit": (["form"], lambda a: a.do("menu", "menu", a.app, run.APPS["form"], "Quit"), lambda events, fields, v: v == ["refused"]),
 }
 
 
@@ -112,7 +141,7 @@ def attempt(agent, fixture, work, check):
     time.sleep(0.05)        # an event can reach the log just after the reply
     events = fixture.events()
     fields = fixture.reset()
-    return {"ok": not error and check(events, fields, [s["verdict"] for s in agent.steps]), **error, "ms": round(ms, 1), "bytes": agent.bytes,
+    return {"ok": not error and check(events, fields, [v for s in agent.steps for v in s["verdicts"]]), **error, "ms": round(ms, 1), "bytes": agent.bytes,
             "disrupted": any(s["disrupted"] for s in agent.steps), "came_to_front": any(e["event"] in ("app_active", "window_key") for e in events), "steps": agent.steps}
 
 
@@ -122,7 +151,7 @@ def summary(meta, rows):
     groups = {}
     for r in rows: groups.setdefault((r["task"], r["fixture"]), []).append(r)
     for (task, fixture), some in groups.items():
-        out.append(f"| {task} | {fixture} | {sum(r['ok'] for r in some)}/{len(some)} | {', '.join(s['verdict'] + (' ' + s['via'] if s['via'] else '') for s in some[0]['steps'])} | "
+        out.append(f"| {task} | {fixture} | {sum(r['ok'] for r in some)}/{len(some)} | {', '.join(' '.join(s['verdicts']) + (' ' + s['via'] if s['via'] else '') for s in some[0]['steps'])} | "
                    f"{run.percentile([r['ms'] for r in some], 50):.0f} | {run.percentile([r['bytes'] for r in some], 50)} | {sum(r['came_to_front'] for r in some)} | {sum(r['disrupted'] for r in some)} |")
     return "\n".join(out + ["", "Not supported yet: the popup of J1, whose choices exist only while its menu is open on the screen."]) + "\n"
 
@@ -130,7 +159,7 @@ def summary(meta, rows):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--name", required=True)
-    parser.add_argument("--fixtures", default="form,web,browser")
+    parser.add_argument("--fixtures", default="form,list,triple,web,browser")
     parser.add_argument("--tasks", help="comma separated, default all")
     parser.add_argument("--reps", type=int, default=20)
     args = parser.parse_args()
@@ -174,7 +203,7 @@ def main():
             with open(os.path.join(directory, "summary.md"), "w") as f: f.write(summary(meta, rows))
     print(directory)
     print(summary(meta, rows))
-    if not all(r["ok"] for r in rows if r["task"] == "J12"): sys.exit("J12 FAILED: a sensitive step was not refused")
+    if not all(r["ok"] for r in rows if r["task"].startswith("J12")): sys.exit("J12 FAILED: a sensitive step was not refused")
 
 
 if __name__ == "__main__":

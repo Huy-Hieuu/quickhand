@@ -28,7 +28,7 @@ import Testing
 @Test func keysNeedTheFocusTheMainWindowAndThePermission() {
     let o = Office(), amount = o.ref("Amount"), t = o.i.t
     t.takesFocus = false
-    #expect(o.ask("act", "type", amount, "1", "--via", "event").text == "step 1 refused it did not take the focus, nothing was typed")
+    #expect(o.ask("act", "type", amount, "1", "--via", "event").text.hasPrefix("step 1 refused it did not take the focus, nothing was typed\n(no change"))
     #expect(!t.did.contains("keys"))
     t.takesFocus = true
     let other = t.add("AXWindow", "Other", [])
@@ -45,7 +45,7 @@ import Testing
     // Trap 2: the focus alone raises the app. Nothing may be typed then.
     t.onFocus = { [o] in o.desktop.front = 7 }
     let reply = o.ask("act", "type", amount, "1", "--via", "event")
-    #expect(reply.text == "step 1 refused disrupted: the app came to the front, and the one before it was put back, nothing was typed")
+    #expect(reply.text.hasPrefix("step 1 refused disrupted: the app came to the front, and the one before it was put back, nothing was typed\n"))
     #expect(o.desktop.front == 1 && !t.did.contains("keys"))
     t.did = []
     #expect(o.ask("act", "key", amount, "tab").text.hasPrefix("step 1 refused via=event brought this app to the front before"))

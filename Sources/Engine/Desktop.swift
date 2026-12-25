@@ -21,6 +21,7 @@ public protocol Desktop {
     func isMain(_ window: Handle, of app: App) -> Bool
     /// Whether an app is the active one. It is asked itself, so nobody outside the scope is.
     func isFront(_ app: App) -> Bool
+    func menuBar(of app: App) -> Handle?
     /// The app of the topmost ordinary window.
     func top() -> pid_t?
     func bringBack(_ pid: pid_t) -> Bool
@@ -56,6 +57,11 @@ public struct LiveDesktop: Desktop {
     }
 
     public func isFront(_ app: App) -> Bool { tree.attribute(AXUIElementCreateApplication(app.pid), kAXFrontmostAttribute) as? Bool ?? false }
+
+    public func menuBar(of app: App) -> AXUIElement? {
+        guard let bar = tree.attribute(AXUIElementCreateApplication(app.pid), kAXMenuBarAttribute), CFGetTypeID(bar) == AXUIElementGetTypeID() else { return nil }
+        return (bar as! AXUIElement)
+    }
 
     public func top() -> pid_t? {
         let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
