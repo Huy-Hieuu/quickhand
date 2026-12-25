@@ -1,2 +1,7 @@
 .build/
 __pycache__/
+signing-identity.txt
+*.p12
+*.cer
+*.pem
+*.keychain-db

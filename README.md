@@ -8,7 +8,7 @@ It reads and operates apps through the accessibility tree, in the background, wi
 Early: it reads, and it can press, set, select, type, send keys, scroll and choose menu items, up to 16 steps per call, in the apps you allow.
 Those actions are tested against stand-ins only, and have not run on a live window yet.
 `./build.sh` builds `.build/Quickhand.app`, and the `quickhand` binary inside it is both the engine and its command line client.
-The engine needs the Accessibility permission, and until the build has a stable signature a rebuild loses it.
+The engine needs the Accessibility permission, and a rebuild loses it unless you sign with a certificate of your own, see `docs/signing.md`.
 `quickhand doctor` says what it has and what to switch on, and never opens a prompt.
 For an MCP client the command is `quickhand mcp`, with the tools `see`, `find`, `act` and `wait`.
 
@@ -30,6 +30,7 @@ What exists today:
 - `docs/research.md`: how nine existing projects work, read from their source, and what could be measured so far.
 - `docs/design.md`: the architecture, each decision with its reason, its cost and what would reverse it.
 - `docs/speed.md`: where the time of a read goes, and how close a read is to the least it can cost.
+- `docs/signing.md`: how to keep the permission across rebuilds.
 - `docs/spec.md`: the interface, the target numbers, the benchmark plan and the results that would prove the design wrong.
 - `Sources/`: the engine and the client. `./test.sh` runs every test, with no permission needed.
 - `bench/`: two small measurement scripts and their raw results.

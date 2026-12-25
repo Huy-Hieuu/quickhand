@@ -67,10 +67,12 @@ private func call(_ front: MCP, _ tool: String, _ arguments: String) -> String {
 }
 
 @Test func theDoctorNamesWhatToSwitchOn() {
-    var h = Health(accessibility: false, events: false, recording: false, locked: false, ownIdentity: true, policy: "p", directory: "d")
+    var h = Health(accessibility: false, events: false, recording: false, locked: false, ownIdentity: true, signer: nil, app: "/x/Quickhand.app", policy: "p", directory: "d")
     #expect(!h.reply.ok)
     #expect(h.reply.text.contains("System Settings > Privacy & Security > Accessibility > Quickhand"))
-    h.ownIdentity = false
+    #expect(h.reply.text.contains("/x/Quickhand.app") && h.reply.text.contains("signature: ad hoc, so a rebuild loses"))
+    (h.ownIdentity, h.signer) = (false, "My certificate")
+    #expect(h.reply.text.contains("\"My certificate\", a rebuild"))
     #expect(h.reply.text.contains("such as your terminal"))
     (h.accessibility, h.events) = (true, true)
     #expect(h.reply.ok && !h.reply.text.contains("System Settings"))

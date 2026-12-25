@@ -107,6 +107,17 @@ class Engine(unittest.TestCase):
             self.run_client("stop")
         self.assertEqual(p.returncode, 0)
 
+    def test_the_signature(self):
+        info = subprocess.run(["codesign", "-dv", self.app], capture_output=True, text=True).stderr
+        self.assertIn("Identifier=dev.quickhand.engine", info)
+        self.assertRegex(info, r"flags=0x\w+\(.*runtime")
+        # A name that does not exist is an error and not an ad hoc signature, and the app that was there stays.
+        before = os.stat(self.app + "/Contents/MacOS/quickhand").st_ino
+        r = subprocess.run([ROOT + "/build.sh"], env={**os.environ, "QUICKHAND_SIGN_IDENTITY": "no such certificate 0042"}, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("not signed with", r.stderr)
+        self.assertEqual(os.stat(self.app + "/Contents/MacOS/quickhand").st_ino, before)
+
     def test_doctor(self):
         with open(self.dir + "/policy.txt", "w") as f: f.write("allow org.example.ledger\n")
         self.serve()
@@ -160,6 +171,9 @@ class Engine(unittest.TestCase):
         self.assertEqual(len(pids), 1)
         parent = subprocess.run(["ps", "-o", "ppid=", "-p", pids[0]], capture_output=True, text=True).stdout.strip()
         self.assertEqual(parent, "1")
+        report = self.run_client("doctor", binary=binary).stdout
+        self.assertIn("started by the system", report)
+        self.assertIn("signature: ", report)
         self.assertEqual(self.run_client("stop", binary=binary).stdout, "stopped\n")
 
 
