@@ -3,7 +3,9 @@ import Testing
 
 final class FakeDesktop: Desktop {
     var trusted = true, locked = false, running: [App] = [], open: [Int32: [Int]] = [:]
-    func apps() -> [App] { running }
+    var lists = 0
+    func apps() -> [App] { lists += 1; return running }
+    func app(_ pid: Int32) -> App? { running.first { $0.pid == pid } }
     func windows(of app: App) -> [Int]? { open[app.pid] }
     var owners: [Int: App] = [:], front: Int32 = 1, back: [Int32] = []
     func isMain(_ window: Int, of app: App) -> Bool { open[app.pid]?.first == window }
@@ -23,6 +25,18 @@ struct Desk {
         session = Session(tree: i.t, desktop: desktop)
     }
     func ask(_ args: String..., client: String = "a") -> Reply { session.answer(args, client: client) }
+}
+
+@Test func aKnownAppIsNotLookedForAgain() {
+    let d = Desk()
+    _ = d.ask("see", "--app", "7")
+    #expect(d.desktop.lists == 0)
+    for _ in 0..<3 { #expect(d.ask("see", "--app", "ledger").ok) }
+    #expect(d.desktop.lists == 1)
+    // Another app has its pid now, so the name is looked up again.
+    d.desktop.running = [App(pid: 7, name: "Other", bundle: "org.example.other")]
+    #expect(d.ask("see", "--app", "ledger").text.hasPrefix("not_found"))
+    #expect(d.ask("see", "--app", "99").text.hasPrefix("not_found"))
 }
 
 @Test func seeThenDiffPerClient() {

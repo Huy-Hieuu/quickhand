@@ -34,12 +34,13 @@ class Fixtures(unittest.TestCase):
         values = pick(log, "value", "target", "value")
         for expected in [("Paid", "on"), ("Currency", "USD"), ("Passcode", "2 characters"), ("Discount", "9")]:
             self.assertIn(expected, values)
-        self.assertEqual(pick(log, "select", "target"), [("Article 3",)])
+        self.assertEqual(pick(log, "select", "target")[0], ("Article 3",))
         self.assertEqual(pick(log, "sheet_close", "value"), [("9",)])
         # The last reset shows what the fields held, also for values that posted no change event.
         self.assertEqual(pick(log, "reset", "fields")[-1][0]["Amount"], "5")
         self.assertEqual(pick(log, "menu", "target"), [("Export",)])
         self.assertEqual(pick(log, "changed", "value"), [(1,)])
+        self.assertEqual(len({kind for kind, in pick(log, "varied", "value")}), 12)
 
     def test_web(self):
         if not os.path.exists(ROOT + "/.build/fixtures/QHWeb.app"): self.skipTest("not built, run bench/fixtures/web/build.sh")
@@ -47,6 +48,7 @@ class Fixtures(unittest.TestCase):
         log = selftest("QHWeb", "Electron")
         self.assertEqual(pick(log, "send_enabled", "after", "value", "shown"), [("outside write", False, "7"), ("key event", True, "5")])
         self.assertEqual(pick(log, "ignored", "target"), [("Amount",)])
+        self.assertEqual(len({kind for kind, in pick(log, "varied", "value")}), 12)
         self.assertEqual(pick(log, "action", "target"), [("Send",)])
         self.assertEqual(pick(log, "reset", "fields")[-1][0]["Amount"], "5")
 

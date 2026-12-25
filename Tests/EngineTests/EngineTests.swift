@@ -42,6 +42,14 @@ final class FakeTree: Tree {
         }
         return (look, early)
     }
+    /// What the app says it changed, when somebody listens.
+    var watched = false, log: [(element: Int, shape: Bool)] = []
+    func changes(_ window: Int, since: Int?) -> Changes<Int>? {
+        guard watched else { return nil }
+        let new = log[(since ?? log.count)...]
+        return Changes(elements: new.map(\.element), everything: new.contains { $0.shape }, next: log.count)
+    }
+    func distrust(_ window: Int) { watched = false }
     func value(_ h: Int) -> Value? {
         calls += 1
         if nodes[h]?.facts.subrole == "AXSecureTextField" { secureReads += 1 }
@@ -181,6 +189,41 @@ func stable(_ s: String) -> String { s.replacing(#/, \d+ ms\)/#, with: ")") }
     #expect(calls[0][1] == 35)
     #expect(calls[1][1] == 21)
     #expect(calls[1][0] < calls[0][0])
+}
+
+@Test func aReadOfChangesAsksOnlyWhatMayHaveChanged() {
+    let i = Invoice(), t = i.t, r = Reader(t)
+    t.watched = true
+    r.guarded = false
+    let rows = t.nodes[i.list]!.children, cell = t.nodes[t.nodes[rows[0]]!.children[1]]!.children[0]
+    _ = r.read(window: i.window)
+    _ = r.read(window: i.window)
+    func check(_ most: Int, _ change: () -> Void) {
+        change()
+        t.calls = 0
+        let quick = stable(block(r.readChanges(window: i.window))), calls = t.calls
+        #expect(quick == stable(block(r.read(window: i.window))))
+        #expect(calls <= most, "\(calls) calls")
+    }
+    // The window twice, its 7 elements outside the rows, the visible rows and the value of Amount.
+    check(12) {}
+    check(12) { t.nodes[i.send]!.facts.enabled = true }                                     // never reported by an app
+    check(13) { t.nodes[cell]!.value = .text("14"); t.log.append((cell, false)) }
+    check(21) { t.nodes[rows[1]]!.facts.selected = true; t.log.append((i.list, false)) }    // the list and everything in it
+    check(30) { t.nodes[i.list]!.children.append(row(t, "Stapler", "1")); t.log.append((i.window, true)) }
+    // A scroll area that moved its content says nothing.
+    check(30) { t.nodes[i.window]!.facts.frame = CGRect(x: 9, y: 9, width: 500, height: 500) }
+}
+
+@Test func anAppThatLeavesOutAChangeIsReadInFull() {
+    let i = Invoice(), t = i.t, r = Reader(t)
+    t.watched = true
+    let cell = t.nodes[t.nodes[t.nodes[i.list]!.children[0]]!.children[1]]!.children[0]
+    _ = r.readChanges(window: i.window)
+    #expect(t.watched)
+    t.nodes[cell]!.value = .text("14")
+    #expect(block(r.readChanges(window: i.window)).contains("\"14\""))
+    #expect(!t.watched)
 }
 
 @Test func offScreenIsNotEntered() {

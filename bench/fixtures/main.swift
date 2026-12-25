@@ -3,7 +3,7 @@ import AppKit
 // App:    fixture [form|list|user|triple] --log PATH [--selftest]   (a bundle names its kind in Info.plist)
 // Typist: fixture type --log PATH --pid USER_PID --seconds N
 // Check:  fixture preflight                          (permissions of the calling terminal, never prompts)
-// Signals to an app: SIGUSR1 makes one visible change, SIGUSR2 resets the window.
+// Signals to an app: SIGUSR1 makes one visible change, SIGUSR2 resets the window, SIGWINCH makes the next of many kinds of change.
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let fixture: Fixture
@@ -32,12 +32,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.mainMenu = bar
         handle(SIGUSR1) { $0.change() }
         handle(SIGUSR2) { $0.reset() }
+        handle(SIGWINCH) { $0.vary() }
         if CommandLine.arguments.contains("--selftest") {
             fixture.window.orderBack(nil)
             let children = (fixture.window.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityProtocol }
             Log.write("exposed", ["labels": children.compactMap { $0.accessibilityLabel() }, "ids": children.compactMap { $0.accessibilityIdentifier() }])
             fixture.selfTest()
             fixture.change()
+            for _ in 0..<24 { fixture.vary() }
             fixture.reset()
             bar.item(at: 1)!.submenu!.performActionForItem(at: 0)
             exit(0)

@@ -179,6 +179,17 @@ A read in stage 1 is still a full bounded walk, compared in the engine with the 
 A read then walks only dirty subtrees and reuses kept lines for the rest.
 A read with nothing dirty costs no call to the app at all.
 
+Built that way, and off until X2 has been measured, with these limits:
+
+- Only texts, pictures, rows, cells and groups are taken from the last read.
+  Controls are always asked, because an app reports nothing when a button becomes enabled.
+  So are lists and what a scroll area holds, because scrolling may go unreported.
+- Anything added, removed or moved, and any report about an element the last read did not see, means a full walk.
+- Actions are never judged by such a read, and `see --all` is always a full walk.
+- The guard checks the first three reads of a window and then every tenth.
+  An app that disagrees once is read in full from then on.
+- The engine listens on a thread of its own, so an app never waits for it to take a message.
+
 **Why staged.** Notification coverage is the weak point.
 Native AppKit apps post them reliably.
 Chromium, Electron and Catalyst apps are known to miss or flood them.

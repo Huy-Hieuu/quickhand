@@ -30,7 +30,10 @@ The reply is the same in all three cases, and a test compares them.
 
 What stays on its own: the values of the four plain text fields, because a field can turn into a password field between two reads (R14), and the rows of the table, because asking for its children would bring every row and not only the visible ones.
 
-On top come four questions to the system that do not depend on the window: the permission and the lock, each before and after, and the list of windows.
+On top come questions to the system that do not depend on the window: the permission and the lock, each before and after, and which app is meant.
+The last one was by far the dearest, because it listed every window of every app and named every app.
+Now an app given by its pid, or by a name that was found before, is asked for by itself.
+The permission, the lock and the scope are still checked on every read.
 
 ## The lower bound
 
@@ -53,9 +56,10 @@ A faster language or less code on our side cannot change it if our own work is a
 The harness prints that split, so it can be checked.
 
 **Another path could: not asking again.**
-A read that asks only for what changed makes a handful of round trips and not one per element.
-That is stage 2 of `design.md`, D6: notifications mark what is out of date.
-It is only safe if no change goes unreported, which X2 measures, and it helps a read after a change and a find.
+That is stage 2 of `design.md`, D6: notifications mark what is out of date, and only that is asked again, together with every control.
+On the form window that is 25 round trips instead of 91 when nothing was reported, counted the same way as above.
+It is only safe if no change goes unreported, which X2 measures, so it is built and switched off.
+It helps a read after a change and a find.
 The first read of a window stays at the bound.
 
 ## What can be claimed honestly

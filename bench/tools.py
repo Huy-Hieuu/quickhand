@@ -374,6 +374,12 @@ class QuickhandSocket(Quickhand):
         return Reply(reply["text"], len(" ".join(args).encode()), failed=not reply["ok"], times=reply.get("times"))
 
 
+class QuickhandChanged(QuickhandSocket):
+    """Asks only for what the app reported as changed. Off in the product until X2 has passed."""
+    mode = "kept connection, changed-only, X2"
+    env = {"QUICKHAND_CHANGED_ONLY": "1"}
+
+
 class QuickhandOneshot(Quickhand):
     """The same reader in a fresh process per call, for falsifier X1."""
     mode, persistent = "one-shot reader, X1", False
@@ -389,7 +395,7 @@ class QuickhandOneshot(Quickhand):
     change = Quickhand.read
 
 
-ALL = [Quickhand, QuickhandSocket, QuickhandOneshot, AgentDesktopCli, AgentDesktopMcp, CuaDriver, CuaDriverMcp, CuaDriverDefault, Peekaboo, PeekabooDefault,
+ALL = [Quickhand, QuickhandSocket, QuickhandChanged, QuickhandOneshot, AgentDesktopCli, AgentDesktopMcp, CuaDriver, CuaDriverMcp, CuaDriverDefault, Peekaboo, PeekabooDefault,
        Axcli, Axmd, Agentcursor, ComputerHarness, ComputerHarnessDefault]
 
 

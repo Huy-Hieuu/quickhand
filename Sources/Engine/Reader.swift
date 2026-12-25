@@ -55,6 +55,15 @@ public final class Reader<T: Tree> {
     private var walks = 0
     /// What the last read of each window had to ask an element for after its facts. The next one asks for it in the same call.
     private var asked: [T.Handle: [T.Handle: Ahead]] = [:]
+    /// The answers of the last read of each window, for apps that somebody listens to, and the point in the app's log they stand for.
+    private var kept: [T.Handle: (answers: [T.Handle: Answers], since: Int, reads: Int)] = [:]
+    /// Off only for the check of X2, which compares by itself.
+    public var guarded = true
+
+    struct Answers {
+        var facts: Facts
+        var early: Early<T.Handle>
+    }
 
     public init(_ tree: T) { self.tree = tree }
 
@@ -63,18 +72,54 @@ public final class Reader<T: Tree> {
 
     // MARK: Reading
 
+    /// Reads a whole window and asks only about what the app reported as changed, and about everything it may change without a word.
+    /// The same as `read` for an app that nobody listens to.
+    public func readChanges(window: T.Handle) -> Reading {
+        guard let old = kept[window], case .alive = tree.look(window), let changes = tree.changes(window, since: old.since) else { return read(window: window) }
+        var answers = old.answers
+        if changes.everything || changes.elements.contains(where: { answers[$0] == nil }) { return read(window: window) }
+        for element in changes.elements { Self.drop(element, &answers) }
+        let reading = walk(window, nil, Budget(), answers, changes.next)
+        kept[window]?.reads = old.reads + 1
+        // The first three and then every tenth are checked against a full walk.
+        guard guarded, old.reads < 3 || old.reads % 10 == 0 else { return reading }
+        let full = read(window: window)
+        if full.stopped == nil {
+            if full.lines != reading.lines { tree.distrust(window); kept[window] = nil }
+        }
+        return full
+    }
+
+    /// An element and everything inside it is asked about again.
+    private static func drop(_ handle: T.Handle, _ answers: inout [T.Handle: Answers]) {
+        guard let gone = answers.removeValue(forKey: handle) else { return }
+        gone.early.children?.shown.forEach { drop($0, &answers) }
+    }
+
+    /// Only texts, pictures and what holds them are taken from the last read.
+    /// A control can be enabled without a notification, a list can be scrolled without one, and what a scroll area holds moves with it.
+    private static func canKeep(_ role: String, in parent: String) -> Bool {
+        if ["AXScrollArea", "AXWebArea"].contains(parent) { return false }
+        return ["AXStaticText", "AXHeading", "AXImage", "AXRow", "AXCell", "AXGroup"].contains(role)
+    }
+
     /// Reads a whole window, or only what is inside `from`.
     public func read(window: T.Handle, from: T.Handle? = nil, budget: Budget = Budget()) -> Reading {
+        walk(window, from, budget, [:], tree.changes(window, since: nil)?.next)
+    }
+
+    private func walk(_ window: T.Handle, _ from: T.Handle?, _ budget: Budget, _ answers: [T.Handle: Answers], _ since: Int?) -> Reading {
         let start = DispatchTime.now().uptimeNanoseconds
         walks += 1
         let timeouts = tree.timeouts
-        var walk = Walk(deadline: start + UInt64(budget.seconds * 1e9), nodes: budget.nodes, hints: asked[window] ?? [:])
+        var walk = Walk(deadline: start + UInt64(budget.seconds * 1e9), nodes: budget.nodes, hints: asked[window] ?? [:], kept: answers)
         visit(from ?? window, 0, nil, 0, &walk)
         bind(&walk, window)
         visited = Array(walk.seen)
         if tree.timeouts > timeouts { walk.reading.stopped = "the app did not answer" }
         // Only a whole read knows which elements are gone.
         asked[window] = from == nil && walk.reading.stopped == nil ? walk.asked : walk.hints.merging(walk.asked) { $1 }
+        if from == nil { kept[window] = walk.reading.stopped == nil ? since.map { (walk.answers, $0, kept[window]?.reads ?? 0) } : nil }
         walk.reading.milliseconds = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6
         return walk.reading
     }
@@ -84,7 +129,8 @@ public final class Reader<T: Tree> {
         var nodes: Int
         var hints: [T.Handle: Ahead] = [:]
         var asked: [T.Handle: Ahead] = [:]
-        var early: [T.Handle: Early<T.Handle>] = [:]
+        var kept: [T.Handle: Answers] = [:]
+        var answers: [T.Handle: Answers] = [:]
         var reading = Reading()
         var found: [(handle: T.Handle, fingerprint: Fingerprint)] = []
         var seen = Set<T.Handle>()
@@ -100,11 +146,18 @@ public final class Reader<T: Tree> {
         mutating func look(_ tree: T, _ handle: T.Handle, in parent: String) -> Facts? {
             // An app can name an element inside itself, and a walk must not go round.
             guard spend(), seen.insert(handle).inserted else { return nil }
+            if let old = kept[handle], Reader.canKeep(old.facts.role, in: parent) {
+                answers[handle] = old
+                asked[handle] = hints[handle]
+                return old.facts
+            }
             // Rows and cells always have something inside, so that is asked for from the start.
-            let (look, answers) = tree.look(handle, hints[handle] ?? (["AXTable", "AXOutline", "AXRow"].contains(parent) ? .children : []))
+            let (look, early) = tree.look(handle, hints[handle] ?? (["AXTable", "AXOutline", "AXRow"].contains(parent) ? .children : []))
             switch look {
             case .alive(let facts):
-                early[handle] = answers
+                // What moved has moved everything inside it, and children say nothing about that.
+                if let old = kept[handle], old.facts.frame != facts.frame { Reader.drop(handle, &kept) }
+                answers[handle] = Answers(facts: facts, early: early)
                 return facts
             case .dead: return nil
             case .noAnswer: reading.stopped = "the app did not answer"; return nil
@@ -114,13 +167,16 @@ public final class Reader<T: Tree> {
         /// The value and the children, from the call that brought the facts or from one of their own.
         mutating func value(_ tree: T, _ handle: T.Handle, _ role: String) -> Value? {
             asked[handle, default: []].formUnion(Ahead.allowed(role).intersection(.value))
-            if Ahead.allowed(role).contains(.value), let value = early[handle]?.value { return value }
-            return tree.value(handle)
+            if Ahead.allowed(role).contains(.value), let value = answers[handle]?.early.value { return value }
+            let value = tree.value(handle)
+            answers[handle]?.early.value = .some(value)
+            return value
         }
 
         mutating func children(_ tree: T, _ handle: T.Handle, _ role: String) -> (shown: [T.Handle], total: Int) {
-            let known = Ahead.allowed(role).contains(.children) ? early[handle]?.children : nil
+            let known = Ahead.allowed(role).contains(.children) ? answers[handle]?.early.children : nil
             let children = known ?? tree.children(handle, role: role)
+            answers[handle]?.early.children = children
             if children.total == children.shown.count { asked[handle, default: []].formUnion(Ahead.allowed(role).intersection(.children)) }
             return children
         }
@@ -262,6 +318,7 @@ public final class Reader<T: Tree> {
     /// Call when a window closed. Its refs become unknown and are not given out again.
     public func forget(window: T.Handle) {
         asked[window] = nil
+        kept[window] = nil
         entries.filter { $0.value.window == window }.forEach { drop($0.key, $0.value) }
     }
 

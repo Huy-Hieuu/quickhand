@@ -12,6 +12,7 @@
 <p><button type="button">Details</button> <button type="button">Delete line</button> <button type="button">Archive</button> <button type="button" disabled>Send</button></p>
 <dialog aria-label="Details"><label>Discount <input id="discount"></label><button type="button">Done</button></dialog>
 <p id="status">Changes: 0</p>
+<p id="hint" hidden>Saved</p>
 <script>
   // F3 runs this page in Electron, F4 in a browser that got it from a server on this Mac. Only the way to the log differs.
   const electron = typeof require === "function" ? require("electron") : null;
@@ -58,6 +59,29 @@
   });
   function report(after) { log("send_enabled", { after, value: !button("Send").disabled, shown: field("Amount").value }); }
   function change() { document.getElementById("status").textContent = `Changes: ${++changes}`; log("changed", { value: changes }); }
+  // The next of the ways in which a page changes by itself, the same kinds as in the native form. The state is left alone.
+  let turn = 0;
+  const cell = (row, column) => document.getElementById("lines").rows[row].cells[column];
+  const kinds = [
+    ["text", on => document.getElementById("status").textContent = on ? "Ready" : "Working"],
+    ["field", on => field("Customer").value = on ? "Ada Example" : ""],
+    ["checkbox", on => field("Paid").checked = on],
+    ["enabled", on => button("Send").disabled = !on],
+    ["popup", on => field("Currency").selectedIndex = on ? 1 : 0],
+    ["cell", on => cell(1, 1).innerHTML = on ? "99.00" : "2.50"],
+    ["cell in place", on => cell(2, 1).firstChild.data = on ? "77.00" : "3.50"],
+    ["row added or removed", on => on ? document.getElementById("lines").insertAdjacentHTML("afterbegin", "<tr><td>Article 0<td>0.50") : document.getElementById("lines").rows[0].remove()],
+    ["text shown or hidden", on => document.getElementById("hint").hidden = !on],
+    ["button renamed", on => button(on ? "Archive" : "Restore").textContent = on ? "Restore" : "Archive"],
+    ["rows sorted", () => document.getElementById("lines").append(...[...document.getElementById("lines").rows].reverse())],
+    ["scrolled", on => { document.body.style.minHeight = "3000px"; scrollTo(0, on ? 400 : 0); }],
+  ];
+  function vary() {
+    const [name, body] = kinds[turn % kinds.length];
+    body(Math.floor(turn / kinds.length) % 2 === 0);
+    turn++;
+    log("varied", { value: name });
+  }
   function reset() {
     if (texts[0] in state) log("reset", { fields: Object.fromEntries(texts.map(n => [n, shown(n, state[n])])) });
     for (const name of texts) state[name] = "";
@@ -74,7 +98,7 @@
     window.addEventListener("blur", () => log("window_resign", { window: document.title }));
     const orders = new EventSource("orders");
     orders.onopen = () => log("ready", { window: document.title });
-    orders.onmessage = order => ({ change, reset })[order.data]();
+    orders.onmessage = order => ({ change, reset, vary })[order.data]();
   }
 </script>
 </html>
