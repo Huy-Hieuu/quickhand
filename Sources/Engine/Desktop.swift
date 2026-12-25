@@ -11,6 +11,7 @@ public struct App: Equatable {
 public protocol Desktop {
     associatedtype Handle: Hashable
     var trusted: Bool { get }
+    var locked: Bool { get }
     /// Front to back.
     func apps() -> [App]
     /// The main window first. Nil when the app did not answer.
@@ -22,6 +23,7 @@ public struct LiveDesktop: Desktop {
     public init(_ tree: AXTree) { self.tree = tree }
 
     public var trusted: Bool { AXIsProcessTrusted() }
+    public var locked: Bool { (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool ?? false }
 
     /// From the window list and not from NSWorkspace, whose list only updates while a main run loop turns.
     public func apps() -> [App] {
@@ -45,6 +47,7 @@ public struct LiveDesktop: Desktop {
             windows.removeAll { $0 == main }
             windows.insert(main, at: 0)
         }
-        return windows
+        // While the screen is locked macOS names the app itself as its window, and as its own child.
+        return windows.filter { $0 != element }
     }
 }

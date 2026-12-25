@@ -69,6 +69,32 @@ class Fixture:
         os.kill(self.pid, signal.SIGTERM)
 
 
+core = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+graphics = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+graphics.CGSessionCopyCurrentDictionary.restype = core.CFStringCreateWithCString.restype = core.CFDictionaryGetValue.restype = ctypes.c_void_p
+core.CFStringCreateWithCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32]
+core.CFDictionaryGetValue.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+core.CFBooleanGetValue.argtypes = core.CFRelease.argtypes = [ctypes.c_void_p]
+LOCKED = core.CFStringCreateWithCString(None, b"CGSSessionScreenIsLocked", 0x08000100)
+
+
+def locked():
+    """A locked screen hides every window from every tool, and macOS then names each app as its own window."""
+    session = graphics.CGSessionCopyCurrentDictionary()
+    if not session: return False
+    value = core.CFDictionaryGetValue(session, LOCKED)
+    answer = bool(value and core.CFBooleanGetValue(value))
+    core.CFRelease(session)
+    return answer
+
+
+def unlocked():
+    """Waits until windows can be read."""
+    if not locked(): return
+    print("waiting: the screen is locked", file=sys.stderr)
+    while locked(): time.sleep(1)
+
+
 class Usage(ctypes.Structure):
     """rusage_info_v1 from <sys/resource.h>."""
     _fields_ = [("uuid", ctypes.c_uint8 * 16)] + [(n, ctypes.c_uint64) for n in (
@@ -152,6 +178,7 @@ def percentile(values, p):
 
 def summary(meta, rows):
     out = ["# " + meta["name"], "", f"{meta['machine']}, macOS {meta['macos']}, {meta['reps']} warm and {meta['cold']} cold repetitions.",
+           f"Load average {meta['load_start']:.1f} at the start and {meta['load_end']:.1f} at the end, on {os.cpu_count()} cores.",
            "Raw data: `ops.jsonl`, one line per repetition.", "Times cover completed repetitions only, and `done` shows how many those are.",
            "Memory is the peak of a one-shot process, plus the resident size of a daemon right after the call."]
     groups = {}
@@ -184,17 +211,28 @@ def refuse(*_): raise PermissionError("this run is read only")
 
 def bench(adapters, fixture, kind, args, record, not_measured, ops=OPS):
     live = []
-    spent, kept, dropped = {}, {}, set()
+    spent, kept, dropped, pauses = {}, {}, set(), []
+
+    def turn(tool, op):
+        """One repetition and its seconds. One that a locked screen touched is thrown away and done again."""
+        while True:
+            unlocked()
+            began = time.monotonic()
+            row = attempt(tool, fixture, kind, op)
+            if not locked(): return row, time.monotonic() - began
+            pauses.append(op)
 
     def start(tool):
+        unlocked()
         live.append(tool)       # first, so that an interrupted start is stopped as well
         try:
             tool.start(fixture.app, fixture.pid)
             return True
         except Exception as error:
-            not_measured.append(f"{tool.name} ({tool.mode}) on {kind}: did not start, {clean(str(error))}")
             stop(tool)
             fixture.settle()
+            if locked(): return start(tool)
+            not_measured.append(f"{tool.name} ({tool.mode}) on {kind}: did not start, {clean(str(error))}")
 
     def stop(tool):
         live.remove(tool)
@@ -217,9 +255,8 @@ def bench(adapters, fixture, kind, args, record, not_measured, ops=OPS):
                 for tool in list(live):
                     key = (tool, op)
                     if key in dropped or not hasattr(tool, op): continue      # quickhand cannot act yet
-                    began = time.monotonic()
-                    row = attempt(tool, fixture, kind, op)
-                    spent[key] = spent.get(key, 0) + time.monotonic() - began
+                    row, seconds = turn(tool, op)
+                    spent[key] = spent.get(key, 0) + seconds
                     if i >= args.warmup or row.get("too_slow"):
                         record(tool, kind, op, "warm", row)
                         kept[key] = kept.get(key, 0) + 1
@@ -236,13 +273,14 @@ def bench(adapters, fixture, kind, args, record, not_measured, ops=OPS):
                 if not tool.persistent or (tool, "read") in dropped: continue
                 stop(tool)
                 if not start(tool): continue
-                row = attempt(tool, fixture, kind, "read")
+                row, _ = turn(tool, "read")
                 record(tool, kind, "read", "cold", row)
                 if row.get("too_slow"):
                     dropped.add((tool, "read"))
                     restart(tool)
     finally:
         for tool in list(live): stop(tool)
+        if pauses: not_measured.append(f"{kind}: the screen was locked during the run, {len(pauses)} repetitions were done again")
 
 
 def preflight():
@@ -276,6 +314,8 @@ def main():
     # Checked before any tool starts: some tools raise a system prompt when the grant is missing.
     if not state["accessibility"]: sys.exit("not measured: no Accessibility grant for this terminal")
     if state["screen_locked"]: sys.exit("not measured: the screen is locked")
+    # Keeps an unattended screen from sleeping and locking, for as long as this process lives.
+    subprocess.Popen(["/usr/bin/caffeinate", "-di", "-w", str(os.getpid())])
     not_measured = []
     with tempfile.TemporaryDirectory(prefix="qh") as tmp:
         adapters = []
@@ -290,7 +330,7 @@ def main():
                 not_measured.append(f"{cls.name} ({cls.mode}): no Screen Recording grant")
             else: adapters.append(tool)
         meta = {"name": args.name, "machine": subprocess.check_output(["sysctl", "-n", "machdep.cpu.brand_string"], text=True).strip(),
-                "macos": platform.mac_ver()[0], "reps": args.reps, "warmup": args.warmup, "cold": args.cold, "read_only": args.read_only, "limit_s": args.limit, "budget_s": args.budget, "preflight": state,
+                "macos": platform.mac_ver()[0], "reps": args.reps, "warmup": args.warmup, "cold": args.cold, "read_only": args.read_only, "limit_s": args.limit, "budget_s": args.budget, "load_start": os.getloadavg()[0], "preflight": state,
                 "tools": [{"tool": t.name, "mode": t.mode, "version": t.version()} for t in adapters], "not_measured": not_measured}
         os.makedirs(directory)
         def save():
@@ -308,6 +348,7 @@ def main():
                     try: bench(adapters, fixture, kind, args, record, not_measured, ops)
                     finally: fixture.close()
             finally:
+                meta["load_end"] = os.getloadavg()[0]
                 save()
                 with open(os.path.join(directory, "summary.md"), "w") as f: f.write(summary(meta, rows))
     print(directory)

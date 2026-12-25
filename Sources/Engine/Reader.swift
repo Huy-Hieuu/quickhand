@@ -78,6 +78,7 @@ public final class Reader<T: Tree> {
         var nodes: Int
         var reading = Reading()
         var found: [(handle: T.Handle, fingerprint: Fingerprint)] = []
+        var seen = Set<T.Handle>()
 
         mutating func spend() -> Bool {
             if reading.stopped != nil { return false }
@@ -88,7 +89,8 @@ public final class Reader<T: Tree> {
         }
 
         mutating func look(_ tree: T, _ handle: T.Handle) -> Facts? {
-            guard spend() else { return nil }
+            // An app can name an element inside itself, and a walk must not go round.
+            guard spend(), seen.insert(handle).inserted else { return nil }
             switch tree.look(handle) {
             case .alive(let facts): return facts
             case .dead: return nil

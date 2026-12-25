@@ -2,7 +2,7 @@ import Testing
 @testable import Engine
 
 final class FakeDesktop: Desktop {
-    var trusted = true, running: [App] = [], open: [Int32: [Int]] = [:]
+    var trusted = true, locked = false, running: [App] = [], open: [Int32: [Int]] = [:]
     func apps() -> [App] { running }
     func windows(of app: App) -> [Int]? { open[app.pid] }
 }
@@ -23,6 +23,41 @@ struct Desk {
     #expect(d.ask("see", "--app", "org.example.ledger").text.hasPrefix("(no change"))
     #expect(d.ask("see", "--app", "7", client: "b").text.hasPrefix("e1 window"))
     #expect(d.ask("see", "--app", "ledger", "--all").text.hasPrefix("e1 window"))
+}
+
+@Test func aLockedScreenIsSaidAndNothingIsRead() {
+    let d = Desk()
+    _ = d.ask("see", "--app", "ledger")
+    let calls = d.i.t.calls
+    d.desktop.locked = true
+    for args in [["see", "--app", "ledger"], ["see", "e2"], ["find", "send", "--app", "ledger"]] {
+        #expect(d.session.answer(args, client: "a") == Reply(ok: false, text: "screen_locked no window can be read until the screen is unlocked"))
+    }
+    #expect(d.i.t.calls == calls)
+}
+
+@Test func aLockDuringAWalkSpoilsItAndNotTheNextDiff() {
+    let d = Desk()
+    _ = d.ask("see", "--app", "ledger")
+    d.i.t.onCall = { d.desktop.locked = true }
+    #expect(d.ask("see", "--app", "ledger").text.hasPrefix("screen_locked "))
+    d.i.t.onCall = {}
+    d.desktop.locked = false
+    #expect(d.ask("see", "--app", "ledger").text.hasPrefix("(no change"))
+}
+
+@Test func aMissingTargetIsShortAndReadsNothing() {
+    let d = Desk(), other = d.i.t.add("AXWindow", "Diary", [])
+    d.desktop.running.append(App(pid: 8, name: "Diary", bundle: "org.example.diary"))
+    d.desktop.open[8] = [other]
+    d.desktop.running.removeFirst()     // the app a client worked with has quit, and another one runs
+    for target in ["ledger", "7", "org.example.ledger"] {
+        let reply = d.ask("see", "--app", target)
+        #expect(!reply.ok && reply.text.hasPrefix("not_found ") && reply.text.count < 100)
+    }
+    d.desktop.open[8] = []
+    #expect(d.ask("see", "--app", "8") == Reply(ok: false, text: "not_found the app has no window"))
+    #expect(d.i.t.calls == 0)
 }
 
 @Test func seeOneRef() {
