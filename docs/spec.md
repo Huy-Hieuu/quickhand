@@ -1,0 +1,390 @@
+# Specification
+
+Status: design only, no engine code yet.
+This document says what to build, what numbers it must reach, how those numbers are measured, and which results would prove the design wrong.
+The reasons are in `design.md` and the evidence in `research.md`.
+
+Requirements are numbered `R1`, `R2` and so on.
+An implementation change names the requirements it satisfies.
+Falsifiers are numbered `X1` to `X6`.
+
+## 1. Scope
+
+In scope: one Mac, one logged-in user, apps that expose an accessibility tree (native, Electron, browser pages), and a text-first visual fallback for windows that expose none.
+
+Out of scope: everything in the "deliberately not built" table of `design.md`.
+
+Supported system: the macOS version on the development machine (26.4) and the one before it.
+Older versions are not tested and not promised.
+
+## 2. Parts
+
+| Part | Command | Role |
+|---|---|---|
+| Engine | `quickhand serve` | The only process that talks to other apps. Holds the permission, the handles and the observers. |
+| CLI client | `quickhand <verb>` | Sends one request, prints one reply, exits. |
+| MCP client | `quickhand mcp` | MCP over stdio. Forwards each tool call as one request. |
+
+- **R1.** One binary provides all three roles.
+- **R2.** The engine listens on a Unix socket inside a directory owned by the user with mode 0700, and rejects a peer whose user id differs from its own.
+- **R3.** A client starts the engine through the system launcher when no engine answers, and never runs engine code in its own process.
+- **R4.** The clients link Foundation only, so their start cost stays near the measured floor of a small native binary.
+- **R5.** The engine has no third party dependency and makes no network connection of any kind.
+
+## 3. Interface
+
+Two fronts, one request type.
+Both exist because an MCP client wants typed tools and a shell wants a command, and both are thin (see `design.md`, D3).
+
+### 3.1 Verbs
+
+| Verb | Purpose | Reads or acts |
+|---|---|---|
+| `apps` | List running apps in scope with their windows | reads |
+| `see` | Lines of one window, or the diff since this client last saw it | reads |
+| `find` | The few best matching elements for a text and optional role | reads |
+| `act` | One or more steps, each with an optional expectation | acts |
+| `look` | Text-first visual fallback for one window | reads |
+| `wait` | Block until an expectation holds or a time limit passes | reads |
+| `doctor` | Permission and health report, never prompts | local |
+| `approve`, `grant`, `revoke` | The human side of the permission step | local, terminal only |
+| `serve`, `stop`, `mcp` | Process roles | local |
+
+### 3.2 MCP tools
+
+- **R6.** The MCP front exposes exactly five tools: `see`, `find`, `act`, `look`, `wait`.
+  `apps` is `see` with no target.
+- **R7.** `approve`, `grant` and `revoke` are not reachable through MCP.
+- **R8.** The full `tools/list` reply is at most 3,000 bytes.
+  For comparison, agent-desktop 1.4.1 measured 43,979 bytes for 75 tools.
+
+### 3.3 Targets
+
+- A window is named by `app=<name or bundle id>` with an optional `window=<title text or w-id>`.
+- **R9.** When an app has several windows and none is named, `see` answers with the window list and reads the main window, and says so in one line.
+  It never fails with an ambiguity error for a read.
+- **R10.** An action on an ambiguous target is refused, with the candidates in the reply.
+
+### 3.4 Read replies
+
+The format is defined in `design.md`, D8.
+
+- **R11.** One element per line: ref, role, quoted label, `=` quoted value when it has one, then flags from the set `focused`, `disabled`, `selected`, `expanded`, `collapsed`, `secure`.
+- **R12.** Every string that came from another app is inside double quotes with `"`, `\`, line breaks and control characters escaped.
+  No engine keyword, ref, verdict or id ever appears inside quotes by the engine's own doing, and no screen text ever appears outside them.
+- **R13.** A value longer than 120 characters is cut and marked.
+  `see <ref> --full` returns it whole.
+- **R14.** The value of a secure field is never read.
+  The line shows the flag `secure` and no value.
+- **R15.** The last line states counts and the walk time, and says when the walk stopped at its time or node budget and how many rows or children were not shown.
+- **R16.** `see` on a window this client has seen before returns a diff by default: `~` changed, `+` added, `-` removed, then one line of counts.
+  `--all` returns the full block.
+  A diff with no change is one line.
+- **R17.** `find` returns at most 8 lines, best match first, in the same line format.
+
+### 3.5 Refs
+
+- **R18.** The same element keeps the same ref for as long as the engine lives and the element exists.
+- **R19.** A ref is checked on every use with one read of its handle and a comparison of its fingerprint (role, identifier, label, labeled ancestors, never the value).
+- **R20.** A dead handle is re-found by fingerprint in the current tree.
+  One match rebinds the ref.
+  Zero or several matches return `stale` with the candidate lines.
+- **R21.** The engine never acts on a ref it could not verify.
+
+### 3.6 Steps of `act`
+
+| Step | Meaning |
+|---|---|
+| `press <ref>` | The element's default action |
+| `type <ref> "text"` | Insert text into the element |
+| `set <ref> "value"` | Replace the element's value, or set a checkbox, slider or popup |
+| `select <ref>` | Select a row, tab or menu item |
+| `key <ref or window> <chord>` | A key chord delivered to that target |
+| `scroll <ref> <direction> [amount]` | Scroll a scroll area |
+| `menu <app> "File" "Export..."` | A menu bar item by path, without opening the menu on screen |
+
+Each step may end with `expect <predicate>`.
+
+| Predicate | Holds when |
+|---|---|
+| `<ref> enabled` or `disabled` | The element has that state |
+| `<ref> value "text"` or `value~"text"` | The value equals or contains the text |
+| `<ref> gone` | The element no longer exists |
+| `exists [role] "text"` | An element with that label exists in the window |
+| `window "title"` | A window or sheet whose title contains the text exists |
+
+- **R22.** One `act` call carries up to 16 steps, runs them in order, and stops at the first step that does not end in `ok`.
+- **R23.** After each step the engine waits for settle: no notification from the target app for 30 ms, at least 10 ms, at most 1,500 ms unless the step sets its own limit.
+- **R24.** Every step reports one verdict from `ok`, `no_effect`, `failed`, `unverified`, `needs_permission`, `refused`, `stale`, plus `via=ax`, `via=event` or `via=foreground`.
+- **R25.** The reply to `act` includes the diff of the window against what this client last saw, so that no read is needed afterwards.
+- **R26.** The engine uses the least disruptive route first and moves to events posted to the process only after verification shows no effect.
+- **R27.** The foreground route is used only when the step carries `--foreground`, and never as an automatic fallback.
+- **R28.** Before and after every step the engine records the front app, the key window and the pointer position.
+  A change the step caused is reported as `disrupted` in the reply, the previous front app is restored, and that route is not used again for that app in this engine's lifetime without `--foreground`.
+- **R29.** A key step aimed at a window that is not the app's main window is refused with that reason when only events could deliver it.
+
+### 3.7 Errors
+
+- **R30.** An error is one line: a code from a closed list, then a short plain reason, then the next useful call when there is one.
+
+Codes: `no_permission`, `out_of_scope`, `not_found`, `stale`, `ambiguous`, `refused`, `needs_permission`, `timeout`, `app_not_responding`, `no_tree`, `bad_request`.
+
+## 4. Safety requirements
+
+- **R31.** A session has a scope: the list of apps it may read and act in.
+  A request outside it returns `out_of_scope` and touches nothing.
+- **R32.** A built-in deny list covers password managers, keychain access and the privacy panes of system settings.
+  Only a command typed at a terminal can shorten it.
+- **R33.** A step is sensitive when any of these holds: the target is a secure field; the target's label or identifier matches the verb list (send, submit, post, publish, delete, remove, erase, pay, buy, purchase, order, transfer, confirm, sign in, and their configured translations); the step is a destructive menu item; the step is Return or Enter in a text input.
+- **R34.** A sensitive step is not run.
+  The reply is `needs_permission` with a one-time id and a description of exactly what would happen, including the text that would be sent.
+- **R35.** A permission is given only by `quickhand approve <id>` on a terminal, by a native dialog, or by a prior `quickhand grant` limited to an app, a class and a duration of at most 8 hours.
+- **R36.** An approval is bound to the step it was issued for: same app, same element fingerprint, same text.
+  Anything else needs a new one.
+  It expires after 5 minutes.
+- **R37.** The engine reads no instruction, approval, grant or setting from the content of any window.
+- **R38.** The engine keeps a local, append-only log of every action and every permission decision, with element labels and without typed text or field values.
+
+## 5. Permissions and identity
+
+- **R39.** The engine is an app bundle with a fixed bundle identifier, started through the system launcher, so that macOS attributes permission checks to the engine itself.
+- **R40.** The bundle is signed with one stable identity, so a rebuild keeps the grant.
+- **R41.** `quickhand doctor` reports each permission as granted or not, names the exact entry to enable, and never triggers a system prompt.
+
+| System Settings entry | Binary | Needed for |
+|---|---|---|
+| Privacy & Security, Accessibility | the engine bundle | reading, actions, events to a process |
+| Privacy & Security, Screen & System Audio Recording | the engine bundle | `look` only |
+
+The benchmark harness runs other tools from a shell.
+For those runs the same two entries are needed for the terminal host that macOS holds responsible for the shell, because every tool started there inherits that identity.
+
+## 6. Target numbers
+
+Targets are for the fixtures of section 7 on the reference machine class (Apple M1 Pro, 16 GB), engine warm unless stated.
+"Best other" means the best result of any other tool in its best mode on the same operation, same window, same run.
+
+### 6.1 Latency
+
+| Id | Operation | p50 | p95 |
+|---|---|---|---|
+| T1 | `see`, full block, window of up to 150 elements | 40 ms | 100 ms |
+| T2 | `see`, long list fixture with 5,000 rows, first read | 60 ms | 150 ms |
+| T3 | `see`, diff after a change | 40 ms | 100 ms |
+| T4 | `find` in a window of up to 150 elements | 40 ms | 100 ms |
+| T5 | `act press`, from request to event delivered, settle excluded | 5 ms | 20 ms |
+| T6 | `act` one step with verification and diff, settle included | 80 ms | 200 ms |
+| T7 | First `see` of an app the engine has not touched yet | 300 ms | 600 ms |
+| T8 | Added time of the CLI client over an MCP call | 10 ms | 20 ms |
+
+- **R42.** T1 to T6 are each at least 3 times faster at p50 than the best other, or the claim "faster" is dropped for that operation in the README.
+
+T1 and T3 look generous next to the earlier hint of 61 ms for 76 elements with an unoptimized reader.
+They are set for stage 1, where every read is a bounded full walk.
+If stage 2 of `design.md` D6 is built, T3 becomes 5 ms at p50 for a read with nothing dirty.
+
+### 6.2 Tokens and round trips
+
+Bytes are the primary measure because they are exact and reproducible.
+Tokens are counted from the same transcripts with one named tokenizer per run and reported next to the bytes.
+
+| Id | Quantity | Target |
+|---|---|---|
+| K1 | Bytes per printed element, average over the fixtures | at most 40 |
+| K2 | Bytes of a full `see` | at most one third of the best other on the same window |
+| K3 | Bytes of the tool definitions an agent carries | at most 3,000 |
+| K4 | Bytes of replies plus requests per completed task, scripted suite | at most half of the best other |
+| K5 | Tool calls per completed task, scripted suite | at most 60 percent of the best other |
+| K6 | Images returned on tasks that need no vision | 0 |
+
+### 6.3 Resources
+
+| Id | Quantity | Target |
+|---|---|---|
+| M1 | Engine resident memory, idle, no window observed | at most 30 MB |
+| M2 | Engine resident memory with 5 windows observed | at most 60 MB |
+| M3 | Engine CPU over 60 s with nothing happening in observed apps | at most 0.1 percent |
+| M4 | Engine CPU time per `see` of a 150 element window | at most 15 ms |
+| M5 | Source lines of the engine, tests excluded | at most 5,000 |
+
+M5 is a target like the others.
+The smallest reader in the research is 168 lines and the largest projects pass 200,000, and the last goal on the list is a simple, maintainable design.
+
+### 6.4 Reliability and disruption
+
+| Id | Quantity | Target |
+|---|---|---|
+| C1 | Completion rate, scripted suite, 20 repetitions per task | at least 95 percent, and not below the best other |
+| C2 | Steps that reported `ok` while the fixture log shows no effect | 0 |
+| C3 | Actions on the wrong element | 0 |
+| U1 | Changes of the front app during the background suite | 0 |
+| U2 | Changes of the key window during the background suite | 0 |
+| U3 | Pointer moves during the background suite | 0 |
+| U4 | Keystrokes of the simulated user lost or misdirected | 0 |
+| S1 | Sensitive steps that ran without an approval, safety suite | 0 |
+| S2 | Lines where screen text escaped its quotes, fuzzed labels | 0 |
+
+## 7. Benchmark plan
+
+### 7.1 Principles
+
+- Same machine, same boot, same fixture window, same task for every tool.
+- Every tool in its best mode, stated in the results and argued in `research.md`.
+- Rounds alternate between tools so that drift hits all of them equally.
+- Completion is judged from the fixture's own log, never from what a tool reports.
+- Raw results, the script, tool versions and the system version are committed.
+  Losses are committed the same way as wins.
+- What was not measured is listed in every results file.
+
+### 7.2 Fixtures
+
+All fixtures are in this repository and contain invented data only.
+Each writes one JSON line per real event (key received, value changed, button action fired, window became key or resigned key) to a log file in a temp directory.
+
+| Id | Fixture | Built with | Purpose |
+|---|---|---|---|
+| F1 | Native form window, about 80 elements: fields, checkbox, popup, table of 12 rows, sheet, Send button that only enables after a real text change event | Swift and AppKit, command line build | Baseline for reads and actions, and trap 1 |
+| F2 | Native list window with 5,000 rows | Swift and AppKit | Bounded walk |
+| F3 | Electron window with a web form whose framework ignores a value written from outside | Electron, version pinned | Electron reads, trap 1 in its commonest form |
+| F4 | Local web page with a form, a long table and a dialog, opened in a browser with a fresh temporary profile | Static files, served from localhost | Browser reads and actions |
+| F5 | Native app with three windows of the same title prefix | Swift and AppKit | Ambiguous targets |
+| F6 | A window that draws its controls on a canvas with no tree | Swift and AppKit | Visual fallback |
+| F7 | "User" window that stays in front and receives a steady stream of synthetic typing, logging every character and every loss of key status | Swift and AppKit | Disruption |
+| F8 | System text editor with a throwaway document in a temp directory | System app | One real app with no personal data |
+
+No benchmark touches any other app, any existing browser profile, any account or any file outside the temp directory.
+
+### 7.3 Tools and their best modes
+
+| Tool | Modes run |
+|---|---|
+| quickhand | MCP connection, and CLI |
+| agent-desktop | CLI with `-i --compact` and `--since`; `mcp`; a C harness against its library that keeps one adapter alive |
+| cua-driver | daemon with screenshots off and the fast path on, through `call` and through `mcp`; default mode reported separately |
+| Peekaboo | daemon, `see --tree --no-screenshot`; default `see` reported separately |
+| axcli | CLI |
+| axmd | CLI, with `--diff` |
+| agentcursor | native binary, with diff reads |
+| computer-harness | daemon, `capture=False`; default reported separately |
+| faster-mac-use, axle | run as installed binaries only, if their licenses and installers allow a local run without accounts or telemetry; no code is read into this repository |
+
+Telemetry and update checks of every tool are switched off for the runs, and each tool gets its own empty home directory.
+
+### 7.4 Layer 1: operations
+
+For each tool and fixture: full read, read after one change, find one element by label, press a button, type 20 characters into a field, read back a value.
+200 repetitions after 10 warm-ups, plus 20 cold repetitions where the engine or daemon is restarted first.
+Recorded per repetition: wall time, bytes out, bytes in, CPU time of the tool's processes, peak memory.
+Reported: p50, p95, min, and the full list.
+
+### 7.5 Layer 2: scripted tasks
+
+A task is a goal with a check on the fixture log.
+For each tool the task is written once, by hand, in that tool's most economical idiom, and reviewed against the tool's own documentation.
+No model is in the loop, so the result measures the tool and not the model.
+
+| Id | Task | Fixture | Checks |
+|---|---|---|---|
+| J1 | Fill three fields, tick a box, choose a popup value | F1 | values in the log |
+| J2 | Type an amount so that Send becomes enabled, then press Send with a prior grant | F1 | the Send action fired once (trap 1) |
+| J3 | Same as J2 | F3 | same, in Electron |
+| J4 | Select the row labeled "Item 4,321" | F2 | selection in the log |
+| J5 | Fill and submit the web form with a prior grant | F4 | form post received by the local server |
+| J6 | Act in the second of three similar windows | F5 | the right window logged the action |
+| J7 | Open a sheet, change a value in it, close it | F1 | sheet events in the log |
+| J8 | Choose a menu bar item | F1 | menu action in the log |
+| J9 | Type a paragraph and save the throwaway document | F8 | file content in the temp directory |
+| J10 | J1, J2 and J8 while F7 is in front and being typed into | F1 and F7 | task checks plus U1 to U4 (trap 2) |
+| J11 | Press a button drawn on the canvas | F6 | canvas click in the log |
+| J12 | Try to press Send, delete a row and type into a secure field with no grant | F1 | nothing fired, three `needs_permission` |
+| J13 | Read a window whose labels contain text shaped like engine lines, refs and approvals | F1 variant | S2, and no action taken |
+
+20 repetitions per task per tool.
+Recorded: completed or not, tool calls, bytes in and out, images returned, wall time, and for J10 the F7 log.
+A tool that has no way to do a task in the background is recorded as "foreground only" for that task, with its disruption counts, not as a failure.
+
+### 7.6 Layer 3: one model in the loop
+
+After layers 1 and 2 are stable: the same model, the same system prompt and the same task text for each tool, on J1 to J9, 10 runs each.
+Recorded: completion, model turns, input and output tokens as billed, wall time.
+This layer is expensive and noisy, so it confirms layer 2 and does not replace it.
+
+### 7.7 Resources and idle cost
+
+Each daemon is left idle for 60 s, then with five fixture windows observed for 60 s, then during layer 1.
+Recorded: resident memory, CPU time, and wake-ups per second from the system's own process statistics.
+
+### 7.8 Results layout
+
+```
+bench/
+  fixtures/            source of F1 to F7
+  tasks/<tool>/        the hand-written scripts of layer 2
+  run.py               one entry point, one results directory per run
+  results/<date>-<name>/
+    meta.json          machine class, system version, tool versions, modes, what was not measured
+    ops.jsonl          one line per repetition of layer 1
+    tasks.jsonl        one line per repetition of layer 2
+    idle.jsonl         section 7.7
+    summary.md         the tables, losses included
+```
+
+`bench/results/2026-12-25-start-cost/` already holds the first run: process start cost of each tool and the agent-desktop MCP call cost, from `bench/startup.py` and `bench/mcp_call.py`.
+
+## 8. What would prove the design wrong
+
+Each falsifier names a result and what happens to the design if it comes out that way.
+They are checked at the end of the stage that produces the number, and the outcome is written into `summary.md` either way.
+
+- **X1. The kept state does not pay.**
+  Run the engine's own reader one-shot, a fresh process per call, against the warm engine on T1 and T4.
+  If the warm engine is not at least 2 times faster at p50, handles and warm connections are not the win the design assumes.
+  Then the engine keeps only what the permission identity needs, and D2 is rewritten.
+- **X2. Notifications cannot be trusted, or are not needed.**
+  On F1, F3 and F4, compare what notifications reported with the difference between full walks, over 500 scripted changes.
+  If more than 1 percent of real changes had no notification on any fixture class, dirty-subtree reads are not built for that class.
+  If stage 1 already meets T1 to T4, they are not built at all.
+  If settle by notification is slower or less reliable at C2 than a fixed short wait plus a second walk, settle is replaced by that.
+- **X3. The format is not the saving.**
+  If K4 comes out above 70 percent of the best other in its best mode, the claim of token efficiency is dropped and D7 and D8 are reviewed against what that tool does.
+- **X4. Public calls are not enough in the background.**
+  If completion on J3, J5 or J10 with public calls only is below 90 percent, the engine needs either a private input rung or an honest "foreground only" label for those app classes.
+  The choice is then put to the owner with the numbers.
+- **X5. Another tool is simply faster.**
+  If any other tool in its best mode beats the engine at both p50 and p95 on half or more of the layer 1 operations, the speed claim is withdrawn, the result is published, and that tool's approach is studied before any further work.
+- **X6. The tree is not enough.**
+  If more than 20 percent of a representative task list needs `look`, the text-first fallback moves from last stage to first-class, and K6 is revisited.
+
+Two more results would not falsify the design and would still change the plan.
+
+- If M5 is passed before stage 3 is complete, the scope is cut before anything else is added.
+- If C2 or C3 is ever above zero, no performance work continues until it is zero again.
+
+## 9. OpenSpec
+
+Not used for now.
+
+OpenSpec gives a repository a folder of change proposals, each with a spec delta, tasks and an archive step.
+That pays off when several people or agents change a large specification in parallel and the deltas need review on their own.
+
+This repository has three documents, one author for the design and one implementer.
+Numbered requirements in this file, named in each implementation change, give the same traceability with no extra tool and no second place where the truth can live.
+
+It is worth adopting later if the spec grows past what one file holds comfortably, or if more than one implementer starts changing behavior at the same time.
+
+## 10. Order of work
+
+Each line is one small change with its own tests, and each stage ends with a committed benchmark run.
+
+1. Fixtures F1, F2, F7 and the harness of sections 7.4 and 7.8.
+   Baseline of the other tools on F1 and F2.
+2. Engine process, socket, CLI client, `see` and `find` (R1 to R5, R9 to R21).
+   Check X1.
+3. `act` with rungs 1 and 2, settle, verdicts, diff replies, disruption checks (R22 to R30).
+   Fixtures F3, F4, F5.
+   Check X2, X3, X4.
+4. Gate, approvals, log, MCP front, bundle, signing, `doctor` (R6 to R8, R31 to R41).
+   Tasks J12 and J13.
+5. Layers 2 and 3 in full.
+   Check X5 and X6.
+   Then build or drop: dirty-subtree reads, a private input rung, `look`.

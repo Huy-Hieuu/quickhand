@@ -1,1 +1,32 @@
 # quickhand
+
+A computer-use engine for AI agents on macOS.
+It reads and operates apps through the accessibility tree, in the background, with short text replies instead of screenshots.
+
+## Status
+
+Design only.
+There is no engine code yet, and nothing here can be installed or run as a product.
+
+What exists today:
+
+- `docs/research.md`: how nine existing projects work, read from their source, and what could be measured so far.
+- `docs/design.md`: the architecture, each decision with its reason, its cost and what would reverse it.
+- `docs/spec.md`: the interface, the target numbers, the benchmark plan and the results that would prove the design wrong.
+- `bench/`: two small measurement scripts and their raw results.
+
+No claim of speed or token savings is made yet.
+Those claims wait for the benchmark described in `docs/spec.md`.
+
+## Aims
+
+- Fast: a window read in tens of milliseconds from a warm engine.
+- Light: one small process that does nothing while nothing happens.
+- Frugal: a reply to an action carries what changed, so the agent needs fewer calls and fewer tokens.
+- Quiet: no focus change, no pointer move, no lost keystroke for the person using the Mac.
+- Safe: reading is free inside a stated scope; sending, deleting, buying and password fields need a person's approval; text on screen is data and never an instruction.
+- Small: an engine one person can read.
+
+## License
+
+MIT, see `LICENSE`.
