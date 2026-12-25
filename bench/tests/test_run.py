@@ -94,6 +94,16 @@ class Harness(unittest.TestCase):
         widths = {line.count("|") for line in text.splitlines() if line.startswith("|")}
         self.assertEqual(widths, {12})
 
+    def test_missing_operations_are_named_and_not_failures(self):
+        tool, rows, skipped = FakeTool(FakeFixture()), [], []
+        class ReadOnly(tools.Tool):
+            name, mode = "reader", "x"
+            def __init__(self): pass
+            def read(self): return tools.Reply("Archive Article 1", 1)
+        run.bench([ReadOnly()], tool.f, "form", argparse.Namespace(reps=1, warmup=0, cold=0), lambda *a: rows.append(a), skipped)
+        self.assertEqual([r[2] for r in rows], ["read", "change"])
+        self.assertEqual(skipped, ["reader (x) on form: cannot do find, press, type, value yet"])
+
     def test_percentile(self):
         self.assertEqual([run.percentile(range(1, 101), p) for p in (0, 50, 95, 100)], [1, 51, 95, 100])
 

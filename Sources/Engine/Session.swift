@@ -1,0 +1,147 @@
+public struct Reply: Codable, Equatable {
+    public var ok: Bool
+    public var text: String
+    public init(ok: Bool, text: String) { self.ok = ok; self.text = text }
+}
+
+/// One error line: a code from the closed list of spec 3.7, a plain reason, then the next useful call (R30).
+struct Failure: Error {
+    enum Code: String { case no_permission, not_found, stale, app_not_responding, no_tree, bad_request }
+    var code: Code, reason: String
+    init(_ code: Code, _ reason: String) { self.code = code; self.reason = reason }
+}
+
+/// Answers requests, one at a time. Holds the refs and what each client was last shown.
+public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
+    static var keptWindows: Int { 32 }
+    private let tree: T, desktop: D, reader: Reader<T>
+    private var shown: [String: [T.Handle: [Line]]] = [:]
+
+    public init(tree: T, desktop: D) { self.tree = tree; self.desktop = desktop; reader = Reader(tree) }
+
+    public func answer(_ args: [String], client: String) -> Reply {
+        do { return Reply(ok: true, text: try run(Arguments(args), client)) }
+        catch let error as Failure { return Reply(ok: false, text: "\(error.code.rawValue) \(error.reason)") }
+        catch { return Reply(ok: false, text: "bad_request") }
+    }
+
+    private func run(_ args: Arguments, _ client: String) throws -> String {
+        switch args.verb {
+        case "apps": try args.only(0, []); return apps()
+        case "see":
+            try args.only(1, ["app", "window", "all", "full"])
+            if let ref = args.words.first { return try see(ref: ref, full: args["full"] != nil) }
+            guard args["app"] != nil else { return apps() }
+            return try see(args, client)
+        case "find":
+            try args.only(1, ["app", "window", "role"])
+            guard let query = args.words.first, !query.isEmpty else { throw Failure(.bad_request, "find needs a text") }
+            let (window, _) = try target(args)
+            let reading = reader.read(window: window)
+            let lines = Engine.find(query, role: args["role"], in: reading)
+            return (lines.map { $0.text() } + ["(\(lines.count) shown of \(reading.footer))"]).joined(separator: "\n")
+        default: throw Failure(.bad_request, "unknown verb, use apps, see or find")
+        }
+    }
+
+    private func apps() -> String {
+        desktop.apps().map { "app \(quote($0.name)) \(quote($0.bundle)) pid=\($0.pid)" }.joined(separator: "\n")
+    }
+
+    private func see(_ args: Arguments, _ client: String) throws -> String {
+        let (window, note) = try target(args)
+        let reading = reader.read(window: window)
+        if reading.lines.isEmpty { throw Failure(reading.stopped == nil ? .no_tree : .app_not_responding, "the window gave no elements") }
+        let before = shown[client]?[window]
+        // shortcut: past 64 clients the others get one full block again, evict by age if that ever shows
+        if shown[client] == nil && shown.count >= 64 { shown = [:] }
+        shown[client, default: [:]][window] = reading.lines
+        let text = before == nil || args["all"] != nil ? block(reading) : diff(from: before!, to: reading)
+        return note.map { $0 + "\n" + text } ?? text
+    }
+
+    private func see(ref: String, full: Bool) throws -> String {
+        try permitted()
+        switch reader.resolve(ref) {
+        case .found(let handle, let line):
+            guard line.kind.isContainer, line.kind != .row, !full else { return line.text(full: full) }
+            return block(reader.read(window: reader.window(of: ref)!, from: handle))
+        case .stale(let lines):
+            let like = lines.isEmpty ? "nothing looks like it now" : "these look like it now:\n" + lines.map { $0.text() }.joined(separator: "\n")
+            throw Failure(.stale, "\(ref) is gone or changed, \(like)")
+        case .unknown: throw Failure(.not_found, "no such ref, refs come from see and find")
+        case .noAnswer: throw Failure(.app_not_responding, "try again")
+        }
+    }
+
+    private func permitted() throws {
+        if !desktop.trusted { throw Failure(.no_permission, "the engine has no Accessibility permission: System Settings, Privacy & Security, Accessibility") }
+    }
+
+    /// The window a read is about. A read never fails because there are several (R9), it says which one it took.
+    private func target(_ args: Arguments) throws -> (T.Handle, String?) {
+        guard let name = args["app"] else { throw Failure(.bad_request, "--app is missing, see: quickhand apps") }
+        try permitted()
+        let wanted = name.lowercased(), running = desktop.apps()
+        let matches = running.filter { $0.name.lowercased() == wanted || $0.bundle.lowercased() == wanted || String($0.pid) == wanted }
+        guard let app = matches.first else { throw Failure(.not_found, "no running app \(quote(name)) with a window, see: quickhand apps") }
+        guard let windows = desktop.windows(of: app) else { throw Failure(.app_not_responding, "try again") }
+        prune()
+        var notes: [String] = []
+        if matches.count > 1 { notes.append("\(matches.count) apps match, this is pid=\(app.pid), others: " + matches.dropFirst().map { "pid=\($0.pid)" }.joined(separator: " ")) }
+        guard !windows.isEmpty else { throw Failure(.not_found, "the app has no window") }
+        guard args["window"] != nil || windows.count > 1 else { return (windows[0], notes.first) }
+
+        let named = windows.compactMap { handle in reader.name(window: handle).map { (handle, $0) } }
+        let list = { (some: [(T.Handle, Line)]) in some.map { "\($0.1.ref) \(quote($0.1.label))" }.joined(separator: ", ") }
+        var fitting = named
+        if let title = args["window"] {
+            fitting = named.filter { $0.1.ref == title }
+            if fitting.isEmpty { fitting = named.filter { $0.1.label.lowercased() == title.lowercased() } }
+            if fitting.isEmpty { fitting = named.filter { $0.1.label.lowercased().contains(title.lowercased()) } }
+        }
+        guard let first = fitting.first else {
+            throw Failure(named.isEmpty ? .app_not_responding : .not_found, "no such window, the app has: \(list(named))")
+        }
+        if fitting.count > 1 { notes.append("\(fitting.count) windows, this is \(first.1.ref), others: \(list(Array(fitting.dropFirst())))") }
+        return (first.0, notes.isEmpty ? nil : notes.joined(separator: "\n"))
+    }
+
+    /// Forgets windows that closed, once enough are kept to matter: asking one of an app that hangs costs a timeout.
+    /// A window on another Space is missing from its app's list and still answers.
+    private func prune() {
+        let known = reader.windows
+        guard known.count > Self.keptWindows else { return }
+        for window in known {
+            guard case .dead = tree.look(window) else { continue }
+            reader.forget(window: window)
+            for client in shown.keys { shown[client]![window] = nil }
+        }
+    }
+}
+
+struct Arguments {
+    var verb = "", words: [String] = []
+    private var options: [String: String] = [:]
+    private static let flags: Set = ["all", "full"]
+
+    init(_ args: [String]) throws {
+        var rest = args[...]
+        verb = rest.popFirst() ?? ""
+        while let arg = rest.popFirst() {
+            // After "--" everything is a word, so a text to find may start with dashes.
+            if arg == "--" { words += rest; break }
+            guard arg.hasPrefix("--") else { words.append(arg); continue }
+            let name = String(arg.dropFirst(2))
+            if Self.flags.contains(name) { options[name] = "" } else if let value = rest.popFirst() { options[name] = value }
+            else { throw Failure(.bad_request, "\(quote(arg)) needs a value") }
+        }
+    }
+
+    subscript(name: String) -> String? { options[name] }
+
+    func only(_ count: Int, _ names: Set<String>) throws {
+        if words.count > count { throw Failure(.bad_request, "too many words, quote a text with spaces") }
+        if let odd = options.keys.first(where: { !names.contains($0) }) { throw Failure(.bad_request, "\(verb) has no option \(quote("--" + odd))") }
+    }
+}

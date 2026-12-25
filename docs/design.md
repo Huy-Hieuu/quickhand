@@ -1,6 +1,6 @@
 # Design
 
-Status: the read core exists, the engine process does not yet.
+Status: the engine can read, it cannot act yet.
 Evidence for every choice is in `research.md`.
 Numbers the design must reach, and the results that would prove it wrong, are in `spec.md`.
 
@@ -70,7 +70,9 @@ The machine used here has only the command line tools, and `swiftc` built every 
 That matches the goal.
 
 **Would reverse it.** A measured cost of the Swift runtime that the targets cannot absorb.
-The start cost table shows a 20 line Swift program at 27.6 ms because it loads AppKit, so the thin clients must not link AppKit (see D3).
+The start cost table shows a 20 line Swift program at 27.6 ms.
+The first reading blamed loading AppKit, and a later measurement shows that linking it costs under 1 ms, so the cost is in the calls.
+The thin clients must not call AppKit or the Accessibility API (see D3).
 
 ### D2. One long-lived engine process
 
@@ -96,7 +98,7 @@ The identity reason would remain, and the daemon would shrink to a permission ho
 **Chosen.** A socket in the user's own directory, mode 0600, with a check that the peer has the same user id.
 One request line in, one reply out.
 `quickhand <verb>` and `quickhand mcp` are both clients of it.
-The clients link Foundation only.
+The clients call Foundation only.
 
 **Why both.** An MCP client gets typed tools without shell quoting.
 A shell-driven agent and the benchmark harness get a command that needs no client library.
@@ -121,7 +123,9 @@ MCP calls reuse one connection and pay no start.
 - Children whose frame lies outside the window or outside their scroll area are not entered.
   Tables, outlines and lists are read through their visible rows.
 - Every walk has a time budget and a node budget, and says so in its last line when it stopped early.
-- A messaging timeout is set once per target app, short for reads and longer for writes.
+- A messaging timeout is set once for the engine, 250 ms for reads.
+  Set per app it would only hold for that one element and not for its windows and controls.
+  Writes will set a longer one.
 
 **Why.** The 10.3 s full walk of a long list in the earlier hint is the worst case found anywhere in the research.
 A user sees a screenful, and an agent needs about the same.

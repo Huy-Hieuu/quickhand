@@ -1,6 +1,7 @@
 # Specification
 
-Status: the read core exists (R11 to R21), the engine process does not yet.
+Status: the engine process, the CLI client, `see` and `find` exist (R1 to R5, R9, R11 to R21).
+Nothing can act yet, there is no MCP front, and no live window has been measured.
 This document says what to build, what numbers it must reach, how those numbers are measured, and which results would prove the design wrong.
 The reasons are in `design.md` and the evidence in `research.md`.
 
@@ -28,7 +29,8 @@ Older versions are not tested and not promised.
 - **R1.** One binary provides all three roles.
 - **R2.** The engine listens on a Unix socket inside a directory owned by the user with mode 0700, and rejects a peer whose user id differs from its own.
 - **R3.** A client starts the engine through the system launcher when no engine answers, and never runs engine code in its own process.
-- **R4.** The clients link Foundation only, so their start cost stays near the measured floor of a small native binary.
+- **R4.** The clients make no call into AppKit or the Accessibility API, so their start cost stays near the measured floor of a small native binary.
+  One binary (R1) links those frameworks for the engine's sake, and linking alone costs under 1 ms (`bench/results/2026-12-25-client-start/`).
 - **R5.** The engine has no third party dependency and makes no network connection of any kind.
 
 ## 3. Interface
@@ -61,7 +63,9 @@ Both exist because an MCP client wants typed tools and a shell wants a command, 
 
 ### 3.3 Targets
 
-- A window is named by `app=<name or bundle id>` with an optional `window=<title text or w-id>`.
+- A window is named by `app=<name or bundle id>` with an optional `window=<title text or ref>`.
+- "What this client has seen" is kept per client name.
+  The CLI takes it from `QUICKHAND_CLIENT` and uses one shared name without it, because each call is a new process.
 - **R9.** When an app has several windows and none is named, `see` answers with the window list and reads the main window, and says so in one line.
   It never fails with an ambiguity error for a read.
 - **R10.** An action on an ambiguous target is refused, with the candidates in the reply.
