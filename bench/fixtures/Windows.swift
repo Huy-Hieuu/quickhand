@@ -1,0 +1,283 @@
+import AppKit
+
+/// Logs every key the window receives and knows whether a change happened inside a real key event.
+final class FixtureWindow: NSWindow {
+    private(set) var inKeyEvent = false
+
+    init(title: String, size: NSSize) {
+        super.init(contentRect: NSRect(origin: NSPoint(x: 80, y: 120), size: size),
+                   styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
+        self.title = title
+        isRestorable = false
+        isReleasedWhenClosed = false
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        guard event.type == .keyDown else { return super.sendEvent(event) }
+        Log.write("key", ["window": title, "chars": event.characters ?? ""])
+        inKeyEvent = true
+        super.sendEvent(event)
+        inKeyEvent = false
+    }
+
+    override func becomeKey() { super.becomeKey(); Log.write("window_key", ["window": title]) }
+    override func resignKey() { super.resignKey(); Log.write("window_resign", ["window": title]) }
+}
+
+func label(_ text: String, _ frame: NSRect) -> NSTextField {
+    let field = NSTextField(labelWithString: text)
+    field.frame = frame
+    return field
+}
+
+/// AppKit exposes the cell of a control, not the control, so labels and identifiers set on the view never reach the tree.
+func exposed(_ view: NSView) -> NSAccessibilityProtocol { (view as? NSControl)?.cell ?? view }
+
+class Fixture: NSObject {
+    let window: FixtureWindow
+    private let status = label("Changes: 0", NSRect(x: 20, y: 12, width: 160, height: 18))
+    private var changes = 0
+
+    init(title: String, size: NSSize) {
+        window = FixtureWindow(title: title, size: size)
+        super.init()
+        add(status, "status")
+    }
+
+    func add(_ view: NSView, _ id: String) {
+        exposed(view).setAccessibilityIdentifier(id)
+        window.contentView!.addSubview(view)
+    }
+
+    /// One visible change that no tool caused, so "read after one change" is the same change for every tool.
+    func change() {
+        changes += 1
+        status.stringValue = "Changes: \(changes)"
+        Log.write("changed", ["value": changes])
+    }
+
+    func reset() {
+        changes = 0
+        status.stringValue = "Changes: 0"
+        Log.write("reset")
+    }
+
+    func menuItem() { Log.write("menu", ["target": "Export"]) }
+    func selfTest() {}
+}
+
+/// F1. A form of about 80 elements. Send enables only when Amount changes inside a real key event (trap 1).
+final class FormFixture: Fixture, NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate {
+    static let currencies = ["EUR", "USD", "JPY"]
+    private var fields: [NSTextField] = []
+    private var checks: [NSButton] = []
+    private let popup = NSPopUpButton()
+    private let send = NSButton(title: "Send", target: nil, action: nil)
+    private let table = NSTableView()
+    private let rows = (1...12).map { ("Article \($0)", "\($0).50") }
+    private var sheet: FixtureWindow?
+    private let sheetField = NSTextField(frame: NSRect(x: 100, y: 60, width: 180, height: 24))
+    private var amount: NSTextField { fields[2] }
+
+    init() {
+        super.init(title: "Invoice 0042", size: NSSize(width: 560, height: 620))
+        for (i, name) in ["Customer", "Reference", "Amount", "Note", "Passcode"].enumerated() {
+            let y = CGFloat(576 - i * 34)
+            add(label(name, NSRect(x: 20, y: y, width: 90, height: 20)), "label-" + name.lowercased())
+            let field = name == "Passcode" ? NSSecureTextField() : NSTextField()
+            field.frame = NSRect(x: 120, y: y, width: 260, height: 24)
+            exposed(field).setAccessibilityLabel(name)
+            field.delegate = self
+            fields.append(field)
+            add(field, name.lowercased())
+        }
+        for (i, name) in ["Paid", "Urgent"].enumerated() {
+            let check = NSButton(checkboxWithTitle: name, target: self, action: #selector(checked))
+            check.frame = NSRect(x: 400, y: 576 - i * 34, width: 120, height: 22)
+            checks.append(check)
+            add(check, name.lowercased())
+        }
+        popup.addItems(withTitles: Self.currencies)
+        popup.frame = NSRect(x: 400, y: 506, width: 120, height: 26)
+        exposed(popup).setAccessibilityLabel("Currency")
+        popup.target = self
+        popup.action = #selector(picked)
+        add(popup, "currency")
+
+        for name in ["Item", "Price"] {
+            let column = NSTableColumn(identifier: .init(name))
+            column.title = name
+            column.width = 240
+            table.addTableColumn(column)
+        }
+        table.dataSource = self
+        table.delegate = self
+        table.rowHeight = 20
+        table.setAccessibilityLabel("Lines")
+        let scroll = NSScrollView(frame: NSRect(x: 20, y: 84, width: 520, height: 330))
+        scroll.documentView = table
+        add(scroll, "lines")
+
+        let titles = [("Details", #selector(openSheet)), ("Delete line", #selector(pressed)), ("Archive", #selector(pressed))]
+        for (i, (title, action)) in titles.enumerated() {
+            let button = NSButton(title: title, target: self, action: action)
+            button.frame = NSRect(x: 20 + i * 120, y: 44, width: 110, height: 30)
+            add(button, title.lowercased())
+        }
+        send.target = self
+        send.action = #selector(pressed)
+        send.frame = NSRect(x: 430, y: 44, width: 110, height: 30)
+        add(send, "send")
+        reset()
+    }
+
+    override func reset() {
+        window.makeFirstResponder(nil)
+        fields.forEach { $0.stringValue = "" }
+        checks.forEach { $0.state = .off }
+        popup.selectItem(at: 0)
+        table.deselectAll(nil)
+        send.isEnabled = false
+        super.reset()
+    }
+
+    func controlTextDidChange(_ note: Notification) {
+        let field = note.object as! NSTextField
+        let host = field.window as! FixtureWindow
+        // A secure value is logged by length only, the same rule the engine follows.
+        Log.write("value", ["target": exposed(field).accessibilityLabel() ?? "", "by_key": host.inKeyEvent,
+                            "value": field is NSSecureTextField ? "\(field.stringValue.count) characters" : field.stringValue])
+        if field === amount, host.inKeyEvent { send.isEnabled = !field.stringValue.isEmpty }
+    }
+
+    @objc private func pressed(_ button: NSButton) { Log.write("action", ["target": button.title]) }
+    @objc private func checked(_ button: NSButton) { Log.write("value", ["target": button.title, "value": button.state == .on ? "on" : "off"]) }
+    @objc private func picked() { Log.write("value", ["target": "Currency", "value": popup.titleOfSelectedItem ?? ""]) }
+
+    @objc private func openSheet() {
+        let sheet = FixtureWindow(title: "Details", size: NSSize(width: 320, height: 120))
+        sheetField.stringValue = ""
+        exposed(sheetField).setAccessibilityLabel("Discount")
+        sheetField.delegate = self
+        let done = NSButton(title: "Done", target: self, action: #selector(closeSheet))
+        done.frame = NSRect(x: 200, y: 14, width: 90, height: 30)
+        [label("Discount", NSRect(x: 20, y: 62, width: 70, height: 20)), sheetField, done].forEach { sheet.contentView!.addSubview($0) }
+        self.sheet = sheet
+        window.beginSheet(sheet)
+        Log.write("sheet_open", ["target": "Details"])
+    }
+
+    @objc private func closeSheet() {
+        guard let sheet else { return }
+        window.endSheet(sheet)
+        self.sheet = nil
+        Log.write("sheet_close", ["target": "Details", "value": sheetField.stringValue])
+    }
+
+    func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
+    func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
+        NSTextField(labelWithString: column?.title == "Item" ? rows[row].0 : rows[row].1)
+    }
+    func tableViewSelectionDidChange(_ note: Notification) {
+        if table.selectedRow >= 0 { Log.write("select", ["target": rows[table.selectedRow].0]) }
+    }
+
+    /// Drives the controls from inside the process, so the event log is tested without any permission.
+    override func selfTest() {
+        exposed(amount).setAccessibilityValue("7")
+        Log.write("send_enabled", ["after": "accessibility value write", "value": send.isEnabled])
+        window.makeFirstResponder(amount)
+        type("5", into: window)
+        Log.write("send_enabled", ["after": "key event", "value": send.isEnabled])
+        send.performClick(nil)
+        checks[0].performClick(nil)
+        popup.menu!.performActionForItem(at: 1)
+        table.selectRowIndexes([2], byExtendingSelection: false)
+        window.makeFirstResponder(fields[4])
+        type("s3", into: window)
+        openSheet()
+        sheet!.makeFirstResponder(sheetField)
+        type("9", into: sheet!)
+        closeSheet()
+    }
+}
+
+/// F2. A list of 5,000 rows, of which about 25 are visible.
+final class ListFixture: Fixture, NSTableViewDataSource, NSTableViewDelegate {
+    private let table = NSTableView()
+
+    init() {
+        super.init(title: "Stock list", size: NSSize(width: 420, height: 620))
+        let column = NSTableColumn(identifier: .init("Name"))
+        column.title = "Name"
+        column.width = 360
+        table.addTableColumn(column)
+        table.dataSource = self
+        table.delegate = self
+        table.rowHeight = 20
+        table.setAccessibilityLabel("Stock")
+        let scroll = NSScrollView(frame: NSRect(x: 20, y: 44, width: 380, height: 556))
+        scroll.hasVerticalScroller = true
+        scroll.documentView = table
+        add(scroll, "stock")
+    }
+
+    static func name(_ row: Int) -> String {
+        let n = row + 1
+        return n < 1000 ? "Item \(n)" : "Item \(n / 1000),\(String(format: "%03d", n % 1000))"
+    }
+
+    override func reset() {
+        table.deselectAll(nil)
+        table.scrollRowToVisible(0)
+        super.reset()
+    }
+
+    func numberOfRows(in tableView: NSTableView) -> Int { 5000 }
+    func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
+        NSTextField(labelWithString: Self.name(row))
+    }
+    func tableViewSelectionDidChange(_ note: Notification) {
+        if table.selectedRow >= 0 { Log.write("select", ["target": Self.name(table.selectedRow)]) }
+    }
+
+    override func selfTest() { table.selectRowIndexes([4320], byExtendingSelection: false) }
+}
+
+/// F7. The simulated user's window: logs every character that arrives and, through FixtureWindow, every loss of key status.
+final class UserFixture: Fixture, NSTextViewDelegate {
+    private let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 360, height: 220))
+
+    init() {
+        super.init(title: "Diary", size: NSSize(width: 400, height: 280))
+        window.setFrameOrigin(NSPoint(x: 700, y: 120))
+        text.isAutomaticTextReplacementEnabled = false
+        text.isAutomaticSpellingCorrectionEnabled = false
+        text.delegate = self
+        text.setAccessibilityLabel("Diary")
+        let scroll = NSScrollView(frame: NSRect(x: 20, y: 40, width: 360, height: 220))
+        scroll.documentView = text
+        add(scroll, "diary")
+        window.initialFirstResponder = text
+    }
+
+    override func reset() { text.string = ""; super.reset() }
+
+    func textView(_ view: NSTextView, shouldChangeTextIn range: NSRange, replacementString string: String?) -> Bool {
+        Log.write("char", ["value": string ?? ""])
+        return true
+    }
+
+    override func selfTest() {
+        window.makeFirstResponder(text)
+        type("abc", into: window)
+    }
+}
+
+private func type(_ characters: String, into window: NSWindow) {
+    for c in characters {
+        window.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                          windowNumber: window.windowNumber, context: nil, characters: String(c),
+                                          charactersIgnoringModifiers: String(c), isARepeat: false, keyCode: 0)!)
+    }
+}

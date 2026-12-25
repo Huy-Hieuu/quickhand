@@ -14,6 +14,8 @@ What exists today:
 - `docs/design.md`: the architecture, each decision with its reason, its cost and what would reverse it.
 - `docs/spec.md`: the interface, the target numbers, the benchmark plan and the results that would prove the design wrong.
 - `bench/`: two small measurement scripts and their raw results.
+- `bench/fixtures/`: our own test apps (a form, a 5,000 row list, a simulated user's window), each logging what really happened to it.
+  `python3 bench/tests/test_fixtures.py` builds and checks them, with no permission needed.
 
 No claim of speed or token savings is made yet.
 Those claims wait for the benchmark described in `docs/spec.md`.

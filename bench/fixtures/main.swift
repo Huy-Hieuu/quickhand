@@ -1,0 +1,67 @@
+import AppKit
+
+// App:    fixture [form|list|user] --log PATH [--selftest]   (a bundle names its kind in Info.plist)
+// Typist: fixture type --log PATH --pid USER_PID --seconds N
+// Signals to an app: SIGUSR1 makes one visible change, SIGUSR2 resets the window.
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    let fixture: Fixture
+    private var signals: [DispatchSourceSignal] = []
+
+    init(kind: String) {
+        switch kind {
+        case "form": fixture = FormFixture()
+        case "list": fixture = ListFixture()
+        case "user": fixture = UserFixture()
+        default: fatalError("unknown fixture \(kind)")
+        }
+    }
+
+    func applicationDidFinishLaunching(_ note: Notification) {
+        let bar = NSMenu()
+        for title in ["App", "File"] {
+            let item = NSMenuItem()
+            let menu = NSMenu(title: title)
+            if title == "App" { menu.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate), keyEquivalent: "q") }
+            else { menu.addItem(withTitle: "Export", action: #selector(export), keyEquivalent: "").target = self }
+            item.submenu = menu
+            bar.addItem(item)
+        }
+        NSApp.mainMenu = bar
+        handle(SIGUSR1) { $0.change() }
+        handle(SIGUSR2) { $0.reset() }
+        if CommandLine.arguments.contains("--selftest") {
+            fixture.window.orderBack(nil)
+            let children = (fixture.window.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityProtocol }
+            Log.write("exposed", ["labels": children.compactMap { $0.accessibilityLabel() }, "ids": children.compactMap { $0.accessibilityIdentifier() }])
+            fixture.selfTest()
+            fixture.change()
+            bar.item(at: 1)!.submenu!.performActionForItem(at: 0)
+            exit(0)
+        }
+        fixture.window.makeKeyAndOrderFront(nil)
+        Log.write("ready", ["pid": Int(getpid()), "window": fixture.window.title])
+    }
+
+    func applicationDidBecomeActive(_ note: Notification) { Log.write("app_active") }
+    func applicationDidResignActive(_ note: Notification) { Log.write("app_resign") }
+    func applicationShouldTerminateAfterLastWindowClosed(_ app: NSApplication) -> Bool { true }
+    @objc private func export() { fixture.menuItem() }
+
+    private func handle(_ number: Int32, _ body: @escaping (Fixture) -> Void) {
+        signal(number, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
+        source.setEventHandler { [fixture] in body(fixture) }
+        source.resume()
+        signals.append(source)
+    }
+}
+
+if CommandLine.arguments.dropFirst().first == "type" { runTypist() }
+
+let kind = Bundle.main.object(forInfoDictionaryKey: "QHFixture") as? String ?? CommandLine.arguments.dropFirst().first ?? "form"
+let app = NSApplication.shared
+app.setActivationPolicy(CommandLine.arguments.contains("--selftest") ? .prohibited : .regular)
+let delegate = AppDelegate(kind: kind)
+app.delegate = delegate
+app.run()
