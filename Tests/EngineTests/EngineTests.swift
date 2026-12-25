@@ -47,7 +47,33 @@ final class FakeTree: Tree {
         return answer
     }
     func select(_ h: Int) -> Delivery { did.append("select \(h)"); nodes[h]!.facts.selected = true; return answer }
-    func settled(_ window: Int, _ body: () -> Delivery) -> Delivery { body() }
+    func settled(_ window: Int, late: Bool, _ body: () -> Delivery) -> Delivery { body() }
+
+    /// The focus, a cursor that is always at the end, and keys that land in the element with the focus.
+    var canPost = true, canInsert = true, takesFocus = true, onFocus = {}, typed: [Key] = [], keepsKeys = true, onKeys = {}
+    func insert(_ h: Int, _ text: String) -> Delivery {
+        guard canInsert else { return .refused("no text can be inserted") }
+        did.append("insert \(h)")
+        append(h, text)
+        return answer
+    }
+    func focus(_ h: Int) -> Delivery {
+        did.append("focus \(h)")
+        onFocus()
+        if takesFocus { nodes.forEach { $0.value.facts.focused = $0.key == h } }
+        return .done
+    }
+    func cursorToEnd(_ h: Int) -> Bool { true }
+    func post(_ keys: [Key], _ window: Int) -> Delivery {
+        did.append("keys")
+        typed += keys
+        onKeys()
+        if keepsKeys, let h = nodes.first(where: { $0.value.facts.focused })?.key { append(h, keys.map(\.text).joined()) }
+        return answer
+    }
+    private func append(_ h: Int, _ text: String) {
+        if case .text(let old)? = nodes[h]!.value { nodes[h]!.value = .text(old + text) }
+    }
 }
 
 func text(_ t: FakeTree, _ s: String) -> Int { t.add("AXStaticText", value: .text(s)) }

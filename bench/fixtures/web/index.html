@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'">
 <title>Web invoice 0042</title>
 <style>
   body { font: 13px system-ui; margin: 16px } label { display: block; margin: 6px 0 } label input:not([type=checkbox]) { width: 260px }
@@ -13,8 +13,15 @@
 <dialog aria-label="Details"><label>Discount <input id="discount"></label><button type="button">Done</button></dialog>
 <p id="status">Changes: 0</p>
 <script>
-  const { ipcRenderer } = require("electron");
-  const log = (event, fields) => ipcRenderer.send("log", event, fields);
+  // F3 runs this page in Electron, F4 in a browser that got it from a server on this Mac. Only the way to the log differs.
+  const electron = typeof require === "function" ? require("electron") : null;
+  let sent = Promise.resolve();       // one after the other, so the log keeps the order
+  const log = (event, fields = {}) => {
+    if (electron) return electron.ipcRenderer.send("log", event, fields);
+    const body = JSON.stringify({ ...fields, event });
+    sent = sent.then(() => fetch("log", { method: "POST", body }));
+  };
+  const rowCount = Number(new URLSearchParams(location.search).get("rows")) || 12;
   const texts = ["Customer", "Reference", "Amount", "Note", "Passcode"];
   // What the "framework" believes. The page only ever shows it, the way a controlled input does.
   const state = {};
@@ -24,7 +31,7 @@
   for (const name of texts) form.insertAdjacentHTML("beforeend", `<label>${name} <input id="${name}" type="${name === "Passcode" ? "password" : "text"}" autocomplete="off"></label>`);
   for (const name of ["Paid", "Urgent"]) form.insertAdjacentHTML("beforeend", `<label><input id="${name}" type="checkbox"> ${name}</label>`);
   form.insertAdjacentHTML("beforeend", `<label>Currency <select id="Currency"><option>EUR<option>USD<option>JPY</select></label>`);
-  document.getElementById("lines").innerHTML = Array.from({ length: 12 }, (_, i) => `<tr><td>Article ${i + 1}<td>${i + 1}.50`).join("");
+  document.getElementById("lines").innerHTML = Array.from({ length: rowCount }, (_, i) => `<tr><td>Article ${i + 1}<td>${i + 1}.50`).join("");
 
   const field = name => document.getElementById(name);
   const button = title => [...document.querySelectorAll("button")].find(b => b.textContent === title);
@@ -62,5 +69,12 @@
     render();
   }
   reset();
+  if (!electron) {
+    window.addEventListener("focus", () => log("window_key", { window: document.title }));
+    window.addEventListener("blur", () => log("window_resign", { window: document.title }));
+    const orders = new EventSource("orders");
+    orders.onopen = () => log("ready", { window: document.title });
+    orders.onmessage = order => ({ change, reset })[order.data]();
+  }
 </script>
 </html>

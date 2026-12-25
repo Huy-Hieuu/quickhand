@@ -1,8 +1,8 @@
 # Specification
 
 Status: the engine process, the CLI client, `see` and `find` exist (R1 to R5, R9, R11 to R21).
-`act` takes one step, `press`, `set` or `select`, through accessibility calls only, behind the gate (R23 to R26a, R31 to R34, R37, R38).
-Not built yet: `type`, `key`, `scroll`, `menu`, several steps, `expect`, the disruption checks of R28, and the MCP front.
+`act` takes one step, `press`, `set`, `select`, `type` or `key`, through accessibility calls or key events to the process, behind the gate (R23 to R29, R31 to R34, R37, R38).
+Not built yet: `scroll`, `menu`, several steps, `expect`, the foreground route, and the MCP front.
 This document says what to build, what numbers it must reach, how those numbers are measured, and which results would prove the design wrong.
 The reasons are in `design.md` and the evidence in `research.md`.
 
@@ -107,10 +107,10 @@ The format is defined in `design.md`, D8.
 | Step | Meaning |
 |---|---|
 | `press <ref>` | The element's default action |
-| `type <ref> "text"` | Insert text into the element |
+| `type <ref> "text" [--via event]` | Insert text into a field, at the cursor when it has the focus and behind its text when not. `--via event` asks for real key events |
 | `set <ref> "value"` | Replace the element's value, or set a checkbox (`on`, `off`), a slider or a popup. A value that holds already is `ok` and nothing is delivered |
 | `select <ref>` | Select a row, tab or menu item |
-| `key <ref or window> <chord>` | A key chord delivered to that target |
+| `key <ref or window> <chord>` | A key chord delivered to that target. A target that is not a window gets the focus of its app first |
 | `scroll <ref> <direction> [amount]` | Scroll a scroll area |
 | `menu <app> "File" "Export..."` | A menu bar item by path, without opening the menu on screen |
 
@@ -126,6 +126,7 @@ Each step may end with `expect <predicate>`.
 
 - **R22.** One `act` call carries up to 16 steps, runs them in order, and stops at the first step that does not end in `ok`.
 - **R23.** After each step the engine waits for settle: no notification from the target app for 30 ms, at least 10 ms, at most 1,500 ms unless the step sets its own limit.
+  After posted events it waits up to 300 ms for the first notification, because posting returns before the app has seen anything.
 - **R24.** Every step reports one verdict from `ok`, `no_change`, `failed`, `unverified`, `needs_permission`, `refused`, `stale`, plus `via=ax`, `via=event` or `via=foreground`.
   A `press` without an expectation is `ok` when the window changed, a window opened or the window closed.
   A focus that moved does not count, and a walk that stopped early gives `unverified`.
@@ -135,13 +136,21 @@ Each step may end with `expect <predicate>`.
 - **R26.** The engine picks the least disruptive route that the element supports and delivers a step once.
   It takes the next route by itself only when the first was refused before anything was delivered.
   A failed expectation, `no_change`, `unverified`, a timeout or a partial write does not prove that nothing happened, so none of them is followed by a retry, another route or another target.
+  "Refused" means that the app or the element said so. The one case today is `type` into a field that takes no inserted text.
   Example: when Send stays disabled after a `type`, the step is `failed` and the text is not typed again.
 - **R26a.** An action never moves to another element.
   A ref that is dead, changed or ambiguous is `stale`, an expired approval is void, and the caller has to name the target again.
 - **R27.** The foreground route is used only when the step carries `--foreground`, and never as an automatic fallback.
-- **R28.** Before and after every step the engine records the front app, the key window and the pointer position.
+  It is not built, so today no step can ask for it.
+- **R28.** Before and after every step the engine records whether the target app is the active one, and whose ordinary window is on top.
+  The first version named the front app, its key window and the pointer.
+  Asking the front app for its key window would touch an app outside the scope, so only the target app and the system's window list are asked.
+  The pointer is recorded once a step can move it, and none can.
   A change the step caused is reported as `disrupted` in the reply, the previous front app is restored, and that route is not used again for that app in this engine's lifetime without `--foreground`.
+  When the target app is the active one already, the person works in it and nothing is put back.
+  When only giving an element the focus brings the app to the front, nothing is typed.
 - **R29.** A key step aimed at a window that is not the app's main window is refused with that reason when only events could deliver it.
+  Keys go to whatever has the focus, so the engine checks that the target has it right before it posts them.
 
 ### 3.7 Errors
 
@@ -186,10 +195,13 @@ Neither is evidence of a person.
   System settings are denied as a whole, because its privacy panes can only be told apart by their text.
   No request and no `allow` line can shorten it.
   It also holds for a panel of a denied app inside another app's window.
-- **R33.** A step is sensitive when any of these holds: the target is a secure field; the target has no label; the target's label or identifier matches the verb list (send, submit, post, publish, delete, remove, erase, pay, buy, purchase, order, transfer, confirm, sign in, and their configured translations); the step is a destructive menu item; the step is Return or Enter in a text input, or types a line break into one.
+- **R33.** A step is sensitive when any of these holds: the target is a secure field; the target has no label; the target's label or identifier matches the verb list (send, submit, post, publish, delete, remove, erase, pay, buy, purchase, order, transfer, confirm, sign in, and their configured translations); the step is a destructive menu item; the step is Return or Enter, or types a line break into a text input; the step is a key that is not known to be harmless.
   The verb list is searched in the letters and digits alone, inside words too, so "Resend", "btnSend" and a label split by an invisible character count.
   The price is false alarms such as "Reorder" or a field named "Postal code".
   A label without a letter or digit, such as an icon, counts as no label.
+  Return and Enter count everywhere and not only in a text input, because elsewhere they press the default button.
+  A shortcut has no label to look at, and the same chord sends in one app and does nothing in another.
+  So these pass and all others are refused: Tab, Escape, arrows, Page Up, Page Down, Home, End, the arrows with Command, Command with A, Z, S, F or G, Shift with Command and Z or G, characters and Delete in a field, and Space on a control whose label passed.
   Labels are not authorization: a label can make a step sensitive and can never make one allowed.
   A label without a match does not prove a step harmless.
 - **R34.** A sensitive step is not run.
@@ -313,7 +325,7 @@ Each writes one JSON line per real event (key received, value changed, button ac
 | F1 | Native form window, about 80 elements: fields, checkbox, popup, table of 12 rows, sheet, Send button that only enables after a real text change event | Swift and AppKit, command line build | Baseline for reads and actions, and trap 1 |
 | F2 | Native list window with 5,000 rows | Swift and AppKit | Bounded walk |
 | F3 | Electron window with a web form whose framework ignores a value written from outside | Electron, version pinned, `bench/fixtures/web/` | Electron reads, trap 1 in its commonest form |
-| F4 | Local web page with a form, a long table and a dialog, opened in a browser with a fresh temporary profile | Static files, served from localhost | Browser reads and actions |
+| F4 | The page of F3 with a table of 300 rows, opened in a browser with a fresh temporary profile | Static file, served from localhost to a pinned Chrome for Testing with a bundle id of its own, `bench/fixtures/browser.sh` | Browser reads and actions |
 | F5 | Native app with three windows of the same title prefix | Swift and AppKit | Ambiguous targets |
 | F6 | A window that draws its controls on a canvas with no tree | Swift and AppKit | Visual fallback |
 | F7 | "User" window that stays in front and receives a steady stream of synthetic typing, logging every character and every loss of key status | Swift and AppKit | Disruption |

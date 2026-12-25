@@ -9,10 +9,12 @@ quickhand find TEXT --app NAME [--role ROLE]       the best matches
 quickhand act press REF                            the element's default action
 quickhand act set REF VALUE                        a field's text, on or off, or a number
 quickhand act select REF                           a row, a tab or a menu item
+quickhand act type REF TEXT [--via event]          text at the cursor, with real key events if asked
+quickhand act key REF CHORD                        tab, escape, down, cmd+a, ...
 quickhand serve | stop                             the engine process, started by itself when needed
 NAME is an app name, a bundle id or a pid. TITLE may also be the window's ref.
 An app can only be operated when policy.txt in the engine's directory has a line: allow BUNDLE_ID
-Sending, deleting, paying, unlabeled buttons and password fields are refused, and nothing turns them on yet.
+Sending, deleting, paying, unlabeled buttons, password fields, return and unknown shortcuts are refused, and nothing turns them on yet.
 QUICKHAND_CLIENT names the caller, so two agents do not share what "the last look" means.
 """
 

@@ -8,7 +8,7 @@ A call that takes longer than --limit seconds is recorded as too slow and that o
 --budget is the total time one tool may spend on one operation of one fixture. After it the tool keeps the repetitions it has.
 Completion is judged from the fixture's own log for actions, and from the text the fixture is known to show for reads.
 """
-import argparse, ctypes, datetime, json, os, platform, re, signal, subprocess, sys, tempfile, time
+import argparse, ctypes, datetime, glob, http.server, json, os, platform, queue, re, signal, subprocess, sys, tempfile, threading, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import tools
@@ -16,11 +16,13 @@ import tools
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEXT = "ABCDEFGHIJ0123456789"
 OPS = {"form": ["read", "change", "find", "press", "type", "value"], "list": ["read", "change", "find"]}
-OPS["web"] = OPS["form"]
-APPS = {"form": "QHForm", "list": "QHList", "web": "QHWeb"}
+OPS["web"] = OPS["browser"] = OPS["form"]
+APPS = {"form": "QHForm", "list": "QHList", "web": "QHWeb", "browser": "QHBrowser"}
+BUILDS = {"web": "bench/fixtures/web/build.sh", "browser": "bench/fixtures/browser.sh"}
+BUNDLES = {k: "dev.quickhand.fixture." + k for k in APPS}
 # What to look for, and the label it is part of. A tool that finds nothing often repeats the query, which must not count as found.
 FIND = {"form": ("Archiv", "Archive"), "list": ("tem 12", "Item 12")}
-FIND["web"] = FIND["form"]
+FIND["web"] = FIND["browser"] = FIND["form"]
 
 
 def fixture_binary(app):
@@ -33,10 +35,16 @@ class Fixture:
         self.path = os.path.join(directory, kind + ".jsonl")
         open(self.path, "w").close()
         self.offset = 0
+        self.count = 0
+        self.launch(directory)
+
+    def launch(self, directory):
         # -g: the window opens behind the person's own, -n: never reuse a running copy.
         subprocess.run(["open", "-g", "-n", os.path.join(ROOT, ".build/fixtures", self.app + ".app"), "--args", "--log", self.path], check=True)
         self.pid = self.wait("ready")["pid"]
-        self.count = 0
+
+    def tell(self, order):
+        os.kill(self.pid, signal.SIGUSR1 if order == "change" else signal.SIGUSR2)
 
     def events(self):
         with open(self.path, "rb") as f:
@@ -55,17 +63,17 @@ class Fixture:
         return found[-1]
 
     def change(self):
-        os.kill(self.pid, signal.SIGUSR1)
+        self.tell("change")
         self.count = self.wait("changed")["value"]
 
     def reset(self):
         """Back to the start state. Returns the field values as they were before."""
-        os.kill(self.pid, signal.SIGUSR2)
+        self.tell("reset")
         return self.wait("reset")["fields"]
 
     def settle(self):
         """After a call was cut off: wait until the fixture has worked through what it was still asked."""
-        os.kill(self.pid, signal.SIGUSR2)
+        self.tell("reset")
         self.wait("reset", 60)
 
     def close(self):
@@ -74,6 +82,57 @@ class Fixture:
             try: os.kill(self.pid, 0)
             except ProcessLookupError: return True
         tools.until(ended, "the fixture to end")
+
+
+class BrowserFixture(Fixture):
+    """F4: the page of bench/fixtures/web from a server on this Mac, in a browser with an empty profile."""
+
+    def launch(self, directory):
+        orders, path = queue.Queue(), self.path
+        with open(os.path.join(ROOT, "bench/fixtures/web/index.html"), "rb") as f: page = f.read()
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *_): pass
+            def answer(self, kind, body=b""):
+                self.send_response(200)
+                self.send_header("Content-Type", kind)
+                if kind != "text/event-stream": self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            def do_POST(self):
+                line = {**json.loads(self.rfile.read(int(self.headers["Content-Length"]))), "t": time.time()}
+                with open(path, "a") as f: f.write(json.dumps(line) + "\n")
+                self.answer("text/plain")
+            def do_GET(self):
+                if self.path != "/orders": return self.answer("text/html; charset=utf-8", page if self.path.startswith("/?") else b"")
+                self.answer("text/event-stream", b":\n\n")
+                while order := orders.get():
+                    self.wfile.write(f"data: {order}\n\n".encode())
+                    self.wfile.flush()
+
+        self.orders = orders
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server.daemon_threads = True
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        profile = tempfile.mkdtemp(prefix="profile", dir=directory)
+        [app] = glob.glob(os.path.join(ROOT, ".build/fixtures/chrome-*/*.app"))
+        # Chromium builds its tree only when asked. Always on here, so that every tool finds the same window.
+        subprocess.run(["open", "-g", "-n", app, "--args", "--user-data-dir=" + profile, "--no-first-run", "--no-default-browser-check",
+                        "--disable-background-networking", "--disable-component-update", "--disable-sync", "--password-store=basic", "--use-mock-keychain",
+                        "--force-renderer-accessibility", f"http://127.0.0.1:{self.server.server_port}/?rows=300"], check=True)
+        self.wait("ready", 30)
+        found = subprocess.run(["pgrep", "-f", f"for Testing --user-data-dir={re.escape(profile)}"], capture_output=True, text=True).stdout.split()
+        [self.pid] = map(int, found)
+
+    def tell(self, order): self.orders.put(order)
+
+    def close(self):
+        self.orders.put(None)
+        super().close()
+        self.server.shutdown()
+
+
+def open_fixture(kind, directory): return (BrowserFixture if kind == "browser" else Fixture)(kind, directory)
 
 
 core = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
@@ -316,7 +375,7 @@ def main():
     if os.path.exists(directory): sys.exit(f"{directory} exists, choose another --name")
     # A plain kill ends the run the way Ctrl-C does: the tools stop and the summary is written.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit("stopped"))
-    for build in (["bench/fixtures/build.sh"], *([["bench/fixtures/web/build.sh"]] if "web" in args.fixtures.split(",") else []), ["build.sh"], ["swift", "build", "--package-path", ROOT, "-c", "release", "--product", "oneshot"]):
+    for build in (["bench/fixtures/build.sh"], *([BUILDS[k]] for k in args.fixtures.split(",") if k in BUILDS), ["build.sh"], ["swift", "build", "--package-path", ROOT, "-c", "release", "--product", "oneshot"]):
         if build[0] != "swift": build = [os.path.join(ROOT, build[0])]
         subprocess.run(build, check=True, stdout=subprocess.DEVNULL)
     state = preflight()
@@ -353,7 +412,7 @@ def main():
                 log.flush()     # a killed run keeps every row it had
             try:
                 for kind in args.fixtures.split(","):
-                    fixture = Fixture(kind, tmp)
+                    fixture = open_fixture(kind, tmp)
                     try: bench(adapters, fixture, kind, args, record, not_measured, ops)
                     finally: fixture.close()
             finally:

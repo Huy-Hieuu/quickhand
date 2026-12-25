@@ -265,13 +265,15 @@ The reply names the rung used.
 Rules that come straight from the traps and from the code read.
 
 - **Text entry.** Write the selected text first, which inserts at the cursor in one call.
+  A native field without the focus counts as selected from end to end, so the cursor is put behind the text first, or the text would replace it (seen on F1).
+  An empty field takes a write of its value.
   Read the value back.
   If the caller expected a Send button to become enabled and it did not, the step is `failed` and the engine does not type again.
   The text may already be in the field, or in a place the app reads later, and a second entry could double it.
   This is the first trap: a value write alone did not enable Send.
   The way through it is the caller's: look at the diff, then send a new step that clears the field and asks for key events.
 - **Focus inside an app.** Writing the focused attribute is not a safe default, because in the second trap it raised the app.
-  The engine records the front app and key window before every step and compares after.
+  The engine records whether the target app is active and which app's window is on top before every step, and compares after.
   If a step changed them, the engine puts the previous app back at once, reports the disruption, and for the rest of its life does not use that route for that app without the foreground allowance.
 - **Keys reach the main window only.** Events posted to a process go to its main window.
   A key step aimed at another window of the same app is refused with that reason, unless rung 1 can do it.

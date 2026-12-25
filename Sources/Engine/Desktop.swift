@@ -18,6 +18,12 @@ public protocol Desktop {
     func windows(of app: App) -> [Handle]?
     /// The app whose process an element lives in.
     func owner(of handle: Handle) -> App?
+    func isMain(_ window: Handle, of app: App) -> Bool
+    /// Whether an app is the active one. It is asked itself, so nobody outside the scope is.
+    func isFront(_ app: App) -> Bool
+    /// The app of the topmost ordinary window.
+    func top() -> pid_t?
+    func bringBack(_ pid: pid_t) -> Bool
 }
 
 public struct LiveDesktop: Desktop {
@@ -42,6 +48,22 @@ public struct LiveDesktop: Desktop {
         var pid = pid_t()
         guard AXUIElementGetPid(handle, &pid) == .success, let app = NSRunningApplication(processIdentifier: pid) else { return nil }
         return App(pid: pid, name: app.localizedName ?? "", bundle: app.bundleIdentifier ?? "")
+    }
+
+    public func isMain(_ window: AXUIElement, of app: App) -> Bool {
+        guard let main = tree.attribute(AXUIElementCreateApplication(app.pid), kAXMainWindowAttribute), CFGetTypeID(main) == AXUIElementGetTypeID() else { return false }
+        return main as! AXUIElement == window
+    }
+
+    public func isFront(_ app: App) -> Bool { tree.attribute(AXUIElementCreateApplication(app.pid), kAXFrontmostAttribute) as? Bool ?? false }
+
+    public func top() -> pid_t? {
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        return windows.first { $0[kCGWindowLayer as String] as? Int == 0 }?[kCGWindowOwnerPID as String] as? pid_t
+    }
+
+    public func bringBack(_ pid: pid_t) -> Bool {
+        AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), kAXFrontmostAttribute as CFString, kCFBooleanTrue) == .success
     }
 
     public func windows(of app: App) -> [AXUIElement]? {
