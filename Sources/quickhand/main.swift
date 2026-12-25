@@ -11,6 +11,11 @@ quickhand act set REF VALUE                        a field's text, on or off, or
 quickhand act select REF                           a row, a tab or a menu item
 quickhand act type REF TEXT [--via event]          text at the cursor, with real key events if asked
 quickhand act key REF CHORD                        tab, escape, down, cmd+a, ...
+quickhand act scroll REF up|down|left|right [N]    N pages of the area around REF
+quickhand act menu APP "File" "Export..."          a menu item, without opening the menu
+  up to 16 steps in one call: STEP then STEP, it stops at the first that is not ok
+  after a step: expect REF enabled|disabled|gone|value TEXT|value~ TEXT, expect exists [ROLE] TEXT, expect window TITLE
+  and: --limit MS, how long that may take, 1500 when not said
 quickhand serve | stop                             the engine process, started by itself when needed
 NAME is an app name, a bundle id or a pid. TITLE may also be the window's ref.
 An app can only be operated when policy.txt in the engine's directory has a line: allow BUNDLE_ID

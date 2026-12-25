@@ -258,6 +258,12 @@ public final class Reader<T: Tree> {
         return .stale(Array(candidates.prefix(8)))
     }
 
+    /// Whether the kept element no longer answers for itself.
+    func isDead(_ ref: String) -> Bool {
+        guard let entry = entries[ref], case .dead = tree.look(entry.handle) else { return false }
+        return true
+    }
+
     /// Where a ref lives, for a read of its window.
     public func window(of ref: String) -> T.Handle? { entries[ref]?.window }
 }

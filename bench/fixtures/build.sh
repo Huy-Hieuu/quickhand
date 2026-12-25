@@ -4,7 +4,7 @@ set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
 swift build --package-path "$root" --product fixture
 bin=$(swift build --package-path "$root" --show-bin-path)/fixture
-for spec in form:QHForm list:QHList user:QHUser; do
+for spec in form:QHForm list:QHList user:QHUser triple:QHTriple; do
   kind=${spec%%:*} name=${spec##*:}
   app="$root/.build/fixtures/$name.app/Contents"
   mkdir -p "$app/MacOS"

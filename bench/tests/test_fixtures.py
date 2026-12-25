@@ -51,7 +51,14 @@ class Fixtures(unittest.TestCase):
         self.assertEqual(pick(log, "reset", "fields")[-1][0]["Amount"], "5")
 
     def test_list(self):
-        self.assertEqual(pick(selftest("QHList"), "select", "target"), [("Item 4,321",)])
+        log = selftest("QHList")
+        self.assertEqual(pick(log, "select", "target"), [("Item 4,321",)])
+        self.assertGreater(max(first for first, in pick(log, "scroll", "first")), 50)
+
+    def test_triple(self):
+        log = selftest("QHTriple")
+        self.assertEqual(pick(log, "action", "target", "window"), [("Stamp", "Ledger south")])
+        self.assertEqual(pick(log, "reset", "fields")[-1][0], {"Ledger north": "", "Ledger south": "", "Ledger west": "west only"})
 
     def test_user(self):
         self.assertEqual(pick(selftest("QHUser"), "char", "value"), [("a",), ("b",), ("c",)])

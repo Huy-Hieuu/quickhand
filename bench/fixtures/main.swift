@@ -1,6 +1,6 @@
 import AppKit
 
-// App:    fixture [form|list|user] --log PATH [--selftest]   (a bundle names its kind in Info.plist)
+// App:    fixture [form|list|user|triple] --log PATH [--selftest]   (a bundle names its kind in Info.plist)
 // Typist: fixture type --log PATH --pid USER_PID --seconds N
 // Check:  fixture preflight                          (permissions of the calling terminal, never prompts)
 // Signals to an app: SIGUSR1 makes one visible change, SIGUSR2 resets the window.
@@ -13,6 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         switch kind {
         case "form": fixture = FormFixture()
         case "list": fixture = ListFixture()
+        case "triple": fixture = TripleFixture()
         case "user": fixture = UserFixture()
         default: fatalError("unknown fixture \(kind)")
         }
@@ -41,7 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             bar.item(at: 1)!.submenu!.performActionForItem(at: 0)
             exit(0)
         }
-        fixture.window.makeKeyAndOrderFront(nil)
+        fixture.show()
         Log.write("ready", ["pid": Int(getpid()), "window": fixture.window.title])
     }
 

@@ -1,8 +1,8 @@
 # Specification
 
 Status: the engine process, the CLI client, `see` and `find` exist (R1 to R5, R9, R11 to R21).
-`act` takes one step, `press`, `set`, `select`, `type` or `key`, through accessibility calls or key events to the process, behind the gate (R23 to R29, R31 to R34, R37, R38).
-Not built yet: `scroll`, `menu`, several steps, `expect`, the foreground route, and the MCP front.
+`act` takes up to 16 steps through accessibility calls or key events to the process, behind the gate (R10, R22 to R29, R31 to R34, R37, R38).
+Not built yet: the foreground route, the presence check, and the MCP front.
 This document says what to build, what numbers it must reach, how those numbers are measured, and which results would prove the design wrong.
 The reasons are in `design.md` and the evidence in `research.md`.
 
@@ -68,6 +68,7 @@ Both exist because an MCP client wants typed tools and a shell wants a command, 
 - "What this client has seen" is kept per client name.
   The CLI takes it from `QUICKHAND_CLIENT` and uses one shared name without it, because each call is a new process.
 - **R9.** When an app has several windows and none is named, `see` answers with the window list and reads the main window, and says so in one line.
+  `find` does the same, with that line at the end.
   It never fails with an ambiguity error for a read.
 - **R10.** An action on an ambiguous target is refused, with the candidates in the reply.
 
@@ -111,28 +112,37 @@ The format is defined in `design.md`, D8.
 | `set <ref> "value"` | Replace the element's value, or set a checkbox (`on`, `off`), a slider or a popup. A value that holds already is `ok` and nothing is delivered |
 | `select <ref>` | Select a row, tab or menu item |
 | `key <ref or window> <chord>` | A key chord delivered to that target. A target that is not a window gets the focus of its app first |
-| `scroll <ref> <direction> [amount]` | Scroll a scroll area |
+| `scroll <ref> <direction> [pages]` | Scroll the area that holds the element, by 1 to 20 pages |
 | `menu <app> "File" "Export..."` | A menu bar item by path, without opening the menu on screen |
 
-Each step may end with `expect <predicate>`.
+Each step may end with `expect <predicate>`, and with `--limit <ms>`, at most 10,000.
+Steps are separated by the word `then`.
+Every verb takes a fixed number of words, so a text to type can be `then` or start with a dash.
+Only a menu path ends at `then`, `expect` or a word with two dashes.
 
 | Predicate | Holds when |
 |---|---|
 | `<ref> enabled` or `disabled` | The element has that state |
-| `<ref> value "text"` or `value~"text"` | The value equals or contains the text |
-| `<ref> gone` | The element no longer exists |
+| `<ref> value "text"` or `value~ "text"` | The value equals or contains the text. A checkbox is `on` or `off` |
+| `<ref> gone` | The element no longer exists or is no longer shown in the window. Apps keep some elements after they left it |
 | `exists [role] "text"` | An element with that label exists in the window |
 | `window "title"` | A window or sheet whose title contains the text exists |
 
 - **R22.** One `act` call carries up to 16 steps, runs them in order, and stops at the first step that does not end in `ok`.
+  All steps are read before the first is delivered, and a step that cannot be read stops the whole call.
+  The reply names what every step before the stop did, and how many were not run.
 - **R23.** After each step the engine waits for settle: no notification from the target app for 30 ms, at least 10 ms, at most 1,500 ms unless the step sets its own limit.
   After posted events it waits up to 300 ms for the first notification, because posting returns before the app has seen anything.
 - **R24.** Every step reports one verdict from `ok`, `no_change`, `failed`, `unverified`, `needs_permission`, `refused`, `stale`, plus `via=ax`, `via=event` or `via=foreground`.
-  A `press` without an expectation is `ok` when the window changed, a window opened or the window closed.
+  An expectation is looked at until it holds or the limit has passed, and looking never delivers anything.
+  One that held before the step proves nothing, so then the effect decides that is seen without it.
+  One that cannot be checked, such as the value of a secure field, gives `unverified`.
+  A `press`, `key`, `scroll` or `menu` without an expectation is `ok` when the window changed, a window opened or the window closed.
   A focus that moved does not count, and a walk that stopped early gives `unverified`.
   A `set` is judged by reading the value back, which does not prove that a web form took it (trap 1, F3).
 - **R25.** The reply to `act` includes the diff of the window against what this client last saw, so that no read is needed afterwards.
-  A client that has not seen the window gets the difference to right before the step.
+  A client that has not seen the window gets the difference to right before the first step.
+  There is one diff at the end of the call for each window that a step reached, and none when nothing was delivered.
 - **R26.** The engine picks the least disruptive route that the element supports and delivers a step once.
   It takes the next route by itself only when the first was refused before anything was delivered.
   A failed expectation, `no_change`, `unverified`, a timeout or a partial write does not prove that nothing happened, so none of them is followed by a retry, another route or another target.
@@ -172,6 +182,7 @@ They are refused, or end as `no_change` or `unverified`, and the engine does not
 | Choosing in a popup of a native app | Its choices are in the tree only while its menu is open, and its value cannot be written | Seen on F1, macOS 26.4. `set` and `press` answer `refused` |
 | A press that opens a modal alert | The app answers the press only when the alert closes, so the step ends as `unverified` after 3 s | Expected from how the call works, not measured |
 | Chromium and Electron apps whose tree is still switched off | They build it only when asked, and the engine does not ask yet | Source of cua-driver. F3 switches its own tree on |
+| Scrolling an area without page actions | Wheel events need the place of the pointer | F3 and F4 will show whether Chromium has page actions |
 | Drag and drop, and hover | They need the real pointer | Not tried |
 | Windows with no tree, before `look` exists | Nothing to name as a target | By design |
 | Any action while the screen is locked | The lock hides the windows | Text of cua-driver |
@@ -199,6 +210,9 @@ Neither is evidence of a person.
   The verb list is searched in the letters and digits alone, inside words too, so "Resend", "btnSend" and a label split by an invisible character count.
   The price is false alarms such as "Reorder" or a field named "Postal code".
   A label without a letter or digit, such as an icon, counts as no label.
+  For a menu item every title on its path is checked, and also against: trash, empty, discard, clear, reset, revert, quit, log out, restart, shut down, services.
+  The first menu belongs to the system and is refused as a whole.
+  `scroll` is never sensitive, because it only shows more.
   Return and Enter count everywhere and not only in a text input, because elsewhere they press the default button.
   A shortcut has no label to look at, and the same chord sends in one app and does nothing in another.
   So these pass and all others are refused: Tab, Escape, arrows, Page Up, Page Down, Home, End, the arrows with Command, Command with A, Z, S, F or G, Shift with Command and Z or G, characters and Delete in a field, and Space on a control whose label passed.

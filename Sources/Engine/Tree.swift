@@ -52,9 +52,11 @@ public protocol Tree {
     /// Puts the cursor behind the text. False when that cannot be done.
     func cursorToEnd(_ handle: Handle) -> Bool
     var canPost: Bool { get }
-    /// Key events to the process of a window. They reach whatever has the focus there.
-    func post(_ keys: [Key], _ window: Handle) -> Delivery
-    /// Runs one of the calls above and returns when the app has come to rest.
+    /// Key events to the process of an element. They reach whatever has the focus there.
+    func post(_ keys: [Key], _ handle: Handle) -> Delivery
+    /// Scrolls the area that holds an element by whole pages.
+    func scroll(_ handle: Handle, _ direction: String, _ pages: Int) -> Delivery
+    /// Runs one of the calls above and returns when the app has come to rest, or after `limit` milliseconds.
     /// `late`: the call returns before the app has seen it, so the first sign of it is waited for.
-    func settled(_ window: Handle, late: Bool, _ body: () -> Delivery) -> Delivery
+    func settled(_ handle: Handle, late: Bool, limit: Int, _ body: () -> Delivery) -> Delivery
 }

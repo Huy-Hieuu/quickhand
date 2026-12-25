@@ -413,7 +413,7 @@ The agent wants to fill an amount and send an invoice in a fixture app.
 -> see app=Fixture
 <- (the window block shown in D8, 11 lines)
 
--> act  type e5 "12.50" expect e8 enabled
+-> act  type e5 "12.50" expect e8 enabled then
         press e8        expect window "Sent"
 <- step 1 ok via=ax
    ~ e5 field "Amount" ="12.50"
