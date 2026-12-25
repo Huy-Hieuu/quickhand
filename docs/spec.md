@@ -2,8 +2,8 @@
 
 Status: the engine process, the CLI client, `see` and `find` exist (R1 to R5, R9, R11 to R21).
 `act` takes up to 16 steps through accessibility calls or key events to the process, behind the gate (R10, R22 to R29, R31 to R34, R37, R38).
-`wait`, the MCP front and `doctor` exist (R6 to R8, R41).
-Not built yet: the foreground route, the presence check, `look`, and a stable signature (R40).
+`wait`, the MCP front, `doctor`, the bundle and its signing step exist (R6 to R8, R39 to R41).
+Not built yet: the foreground route, the presence check, and `look`.
 This document says what to build, what numbers it must reach, how those numbers are measured, and which results would prove the design wrong.
 The reasons are in `design.md` and the evidence in `research.md`.
 
@@ -246,6 +246,9 @@ Neither is evidence of a person.
 
 - **R39.** The engine is an app bundle with a fixed bundle identifier, started through the system launcher, so that macOS attributes permission checks to the engine itself.
 - **R40.** The bundle is signed with one stable identity, so a rebuild keeps the grant.
+  The build takes the name of a certificate in the keychain (`signing.md`), and signs ad hoc when none is named.
+  A name that is not found ends the build, and never leads to an ad hoc signature.
+  The hardened runtime is on in both cases, so that no other program can load its code into the one that holds the grant.
 - **R41.** `quickhand doctor` reports each permission as granted or not, names the exact entry to enable, and never triggers a system prompt.
   The engine answers it, because the permissions are the engine's, and it says when they come from the program that started the engine instead.
 

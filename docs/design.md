@@ -338,9 +338,10 @@ What is needed.
 A tool that leaves it at that works in one terminal and fails in the next.
 Peekaboo's notes record that a change of signing identity made macOS treat the binary as a new client.
 
-**Open point for the first implementation change.** The machine has no code signing identity.
-An ad hoc signature changes with every build, and the grant follows the signature.
-The default plan is a self-signed code signing certificate created once in the login keychain, which gives a stable requirement across rebuilds.
+**The signature.** An ad hoc signature changes with every build, and the grant follows the signature.
+So the build takes the name of a certificate in the keychain, and a self-signed one is enough (`signing.md`).
+Two different builds signed with one untrusted self-signed certificate had the same designated requirement: the bundle id and the hash of the certificate.
+That the grant survives such a rebuild in System Settings follows from it and is still to be seen on a real machine.
 A Developer ID, if one is available, is the better answer and needs no design change.
 Whether posting events needs a separate grant from Accessibility on the current macOS is also to be confirmed there with `CGPreflightPostEventAccess`.
 
