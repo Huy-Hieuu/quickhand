@@ -245,9 +245,9 @@ def clean(text):
     return re.sub(r"(/private)?/(Users|var/folders|tmp)/\S*", "PATH", text.strip())[:300]
 
 
-def attempt(tool, fixture, kind, op):
+def attempt(tool, fixture, kind, op, how=None):
     try:
-        return measure(tool, fixture, kind, op)
+        return (how or measure)(tool, fixture, kind, op)
     except Exception as error:      # a tool that breaks is a result, not the end of the run
         return {"ok": False, "too_slow": isinstance(error, tools.TooSlow), "error": clean(f"{type(error).__name__}: {error}")}
 
@@ -331,7 +331,7 @@ def measure_floor(fixture):
 def refuse(*_): raise PermissionError("this run is read only")
 
 
-def bench(adapters, fixture, kind, args, record, not_measured, ops=OPS):
+def bench(adapters, fixture, kind, args, record, not_measured, ops=OPS, how=None):
     live = []
     spent, kept, dropped, pauses = {}, {}, set(), []
 
@@ -340,7 +340,7 @@ def bench(adapters, fixture, kind, args, record, not_measured, ops=OPS):
         while True:
             unlocked()
             began = time.monotonic()
-            row = attempt(tool, fixture, kind, op)
+            row = attempt(tool, fixture, kind, op, how)
             if not locked(): return row, time.monotonic() - began
             pauses.append(op)
 

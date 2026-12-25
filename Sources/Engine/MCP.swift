@@ -35,7 +35,9 @@ public final class MCP {
             catch let bad as Bad { reply = Reply(ok: false, text: "bad_request " + bad.reason) }
             // The engine may have gone after it had delivered something.
             catch { reply = Reply(ok: false, text: "\(error)" + (name == "act" ? "\nIt is not known what was done, see the window before anything else." : "")) }
-            return result(id, ["content": [["type": "text", "text": reply.text]], "isError": !reply.ok])
+            var content: [[String: Any]] = [["type": "text", "text": reply.text]]
+            if let image = reply.image { content.append(["type": "image", "data": image.data.base64EncodedString(), "mimeType": image.mime]) }
+            return result(id, ["content": content, "isError": !reply.ok])
         default: return self.error(id, -32601, "no such method")
         }
     }
@@ -63,10 +65,12 @@ public final class MCP {
             ["press",REF] ["set",REF,VALUE] (on/off for a box) ["select",REF] ["type",REF,TEXT] ["key",REF,"cmd+a"] ["scroll",REF,"down","2"] ["menu",APP,"File","Export..."]
             It may go on with "expect" and: REF,"enabled" | REF,"disabled" | REF,"gone" | REF,"value",TEXT | REF,"value~",PART | "exists",TEXT | "window",TITLE
             and with "--limit",MS. If a web field ignores typed text: ["type",REF,TEXT,"--via","event"].
-            Sensitive steps (send, delete, pay, passwords, return) are refused. After failed or unverified, look before you repeat anything.
+            Sensitive steps (send, delete, pay, passwords, return) are refused. After failed or unverified, see the window before you repeat anything.
             """, ["steps": ["type": "array", "minItems": 1, "maxItems": 16, "items": ["type": "array", "items": text]]], ["steps"], reads: false),
             tool("wait", "Until something holds, then what changed. for: the words after \"expect\" in act.",
                  ["for": ["type": "array", "items": text], "app": app, "window": window, "limit_ms": ["type": "integer", "maximum": 10000]], ["for"]),
+            tool("look", "An image of a window or of ref. Costs far more than see: only for what text cannot say, such as a drawing or an unlabeled icon.",
+                 ["app": app, "window": window, "ref": text], []),
         ]
     }()
 
@@ -93,6 +97,8 @@ public final class MCP {
         case "find":
             guard let text = try string("text") else { throw Bad(reason: "text is missing") }
             words += ["--", text]
+        case "look":
+            if let ref = try string("ref") { words += ["--", ref] }
         case "wait":
             if let limit = arguments["limit_ms"] as? Int { words += ["--limit", "\(limit)"] }
             words += ["--"] + (try strings(arguments["for"], "for"))

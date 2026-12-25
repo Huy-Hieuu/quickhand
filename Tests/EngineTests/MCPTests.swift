@@ -26,7 +26,7 @@ private func call(_ front: MCP, _ tool: String, _ arguments: String) -> String {
 @Test func theToolsAreFewAndSmall() {
     let list = front().answer(#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#)!
     #expect(list.utf8.count <= 3000, "\(list.utf8.count) bytes")
-    #expect(MCP.tools.map { $0["name"] as! String } == ["see", "find", "act", "wait"])
+    #expect(MCP.tools.map { $0["name"] as! String } == ["see", "find", "act", "wait", "look"])
 }
 
 @Test func aCallBecomesTheWordsOfTheCommandLine() {
@@ -37,11 +37,22 @@ private func call(_ front: MCP, _ tool: String, _ arguments: String) -> String {
     #expect(call(m, "find", #"{"text":"--all","app":"Ledger","role":"button"}"#) == "find|--app|Ledger|--role|button|--|--all")
     #expect(call(m, "act", #"{"steps":[["set","e2","then"],["press","e5","expect","e5","gone"]]}"#) == "act|set|e2|then|then|press|e5|expect|e5|gone")
     #expect(call(m, "wait", #"{"for":["exists","Saved"],"app":"Ledger","limit_ms":200}"#) == "wait|--app|Ledger|--limit|200|--|exists|Saved")
+    #expect(call(m, "look", #"{"ref":"e2"}"#) == "look|--|e2" && call(m, "look", #"{"app":"--out"}"#) == "look|--app|--out")
     for (tool, arguments) in [("act", "{}"), ("act", #"{"steps":["press"]}"#), ("act", #"{"steps":[["press",5]]}"#), ("see", #"{"app":5}"#), ("find", #"{"app":"a"}"#), ("see", #"{"approve":"x"}"#)] {
         #expect(call(m, tool, arguments).hasPrefix("failed bad_request"), "\(tool) \(arguments)")
     }
-    for tool in ["approve", "stop", "serve", "doctor", "look"] { #expect(call(m, tool, "{}") == "error -32602") }
+    for tool in ["approve", "stop", "serve", "doctor"] { #expect(call(m, tool, "{}") == "error -32602") }
     #expect(call(front(false), "see", "{}") == "failed see")
+}
+
+@Test func anImageTravelsAsAnImage() {
+    let m = MCP { _ in
+        var reply = Reply(ok: true, text: "1x1")
+        reply.image = Picture(data: Data([1, 2, 3]), mime: "image/png", width: 1, height: 1)
+        return reply
+    }
+    let line = m.answer(#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"look","arguments":{"ref":"e1"}}}"#)!
+    #expect(line.contains(#"{"data":"AQID","mimeType":"image/png","type":"image"}"#) && line.contains(#""text":"1x1""#))
 }
 
 @Test func anEngineThatWentAwayLeavesAnActOpen() {

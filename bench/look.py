@@ -16,14 +16,19 @@ class Front(run.Fixture):
     behind = False
 
 
-def black(path):
-    """The share of black pixels. sips turns the image into the one format that is easy to read."""
-    subprocess.run(["sips", "-s", "format", "bmp", path, "--out", path + ".bmp"], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+def pixels(path, longest=None):
+    """The colors of all pixels. sips turns the image into the one format that is easy to read, and smaller when asked."""
+    subprocess.run(["sips", *(["-Z", str(longest)] if longest else []), "-s", "format", "bmp", path, "--out", path + ".bmp"], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     with open(path + ".bmp", "rb") as f: data = f.read()
     start, width, height, bits = *struct.unpack_from("<I", data, 10), *struct.unpack_from("<ii", data, 18), *struct.unpack_from("<H", data, 28)
     step, line = bits // 8, (width * bits + 31) // 32 * 4
-    pixels = [data[start + y * line + x * step:][:3] for y in range(abs(height)) for x in range(width)]
-    return sum(max(p) < 16 for p in pixels) / len(pixels)
+    return [data[start + y * line + x * step:][:3] for y in range(abs(height)) for x in range(width)]
+
+
+def black(path):
+    """The share of black pixels."""
+    all = pixels(path)
+    return sum(max(p) < 16 for p in all) / len(all)
 
 
 def main():

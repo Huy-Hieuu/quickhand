@@ -5,7 +5,7 @@ Status: the engine process, the CLI client, `see` and `find` exist (R1 to R5, R9
 `wait`, the MCP front, `doctor`, the bundle and its signing step exist (R6 to R8, R39 to R41).
 The presence check of R35 and the approvals of R36 are written, and R35 is not verified.
 So they are not connected in what ships: every sensitive step is refused, and no setting changes that.
-`look` exists in the engine and the command line, and has not seen a live window yet.
+`look` exists, and has not seen a live window yet.
 Not built yet: the foreground route.
 This document says what to build, what numbers it must reach, how those numbers are measured, and which results would prove the design wrong.
 The reasons are in `design.md` and the evidence in `research.md`.
@@ -59,8 +59,7 @@ Both exist because an MCP client wants typed tools and a shell wants a command, 
 
 ### 3.2 MCP tools
 
-- **R6.** The MCP front exposes at most five tools: `see`, `find`, `act`, `wait`, and `look` once it is built.
-  A tool that does not exist yet is not listed, because an agent would try it.
+- **R6.** The MCP front exposes exactly five tools: `see`, `find`, `act`, `wait` and `look`.
   `apps` is `see` with no target.
   A call becomes the words of the command line and goes through the same engine and the same gate, so the front can do nothing that the command line cannot.
 - **R7.** `approve` is not reachable through MCP.
@@ -484,6 +483,7 @@ bench/
   tasks.py             layer 2 for quickhand, with the safety tasks
   compare.py           layer 2 for every tool, and X3
   idioms.py            how each tool does those tasks
+  images.py            an image of one window by every tool that can give one: time and bytes
   background.py        J10 and X4: the same work while a simulated user types
   run.py               one entry point, one results directory per run
   get_tools.sh         the compared tools at pinned versions
