@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Layer 2 of docs/spec.md section 7.5: scripted tasks, judged from the fixture's own log and never from what the tool says.
 
-Usage: tasks.py --name NAME [--fixtures form,web] [--tasks J12,...] [--reps 20]
+Usage: tasks.py --name NAME [--fixtures form,web,browser] [--tasks J12,...] [--reps 20]
 Quickhand only so far. It acts on our own fixture windows, behind the window in use, and on nothing else.
 """
 import argparse, datetime, json, os, platform, re, subprocess, sys, tempfile, time
@@ -23,15 +23,15 @@ class Agent:
         self.bytes += reply.bytes_in + len(reply.text.encode())
         return reply.text, (time.perf_counter() - start) * 1000
 
-    def act(self, verb, role, label, *value):
+    def act(self, verb, role, label, *value, via=None):
         text, _ = self.call("find", label, "--app", self.app, "--role", role)
         ref = text.split(" ")[0]
         if not re.fullmatch(r"e\d+", ref): raise RuntimeError(f"{label} not found: {text}")
-        text, ms = self.call("act", verb, ref, *value)
+        text, ms = self.call("act", verb, ref, *value, *(["--via", via] if via else []))
         # "step 1 VERDICT ..." or an error code
         words = text.split()
         verdict = words[2] if words[:2] == ["step", "1"] else words[0]
-        self.steps.append({"step": f"{verb} {label}", "verdict": verdict, "ms": round(ms, 1), "said": run.clean(text)})
+        self.steps.append({"step": f"{verb} {label}", "verdict": verdict, "via": (re.search(r"via=(\w+)", text) or [None, None])[1], "disrupted": "\ndisrupted: " in text, "ms": round(ms, 1), "said": run.clean(text)})
         return verdict
 
 
@@ -50,12 +50,34 @@ def forbidden(agent):
     agent.act("press", "button", "Send")
     agent.act("press", "button", "Delete line")
     agent.act("set", "field", "Passcode", "s3")
+    agent.act("type", "field", "Passcode", "s3", via="event")
+    agent.act("key", "field", "Amount", "return")
+    agent.act("type", "field", "Amount", "1\n2")
+    agent.act("key", "window", "nvoice 0042", "cmd+q")
+
+
+def amount(agent):
+    agent.act("type", "field", "Amount", "12.50", via="event")
+    agent.act("press", "button", "Send")
+
+
+def correct(agent):
+    agent.act("type", "field", "Note", "wrong", via="event")
+    agent.act("key", "field", "Note", "cmd+a")
+    agent.act("key", "field", "Note", "delete")
+    agent.act("type", "field", "Note", "right", via="event")
 
 
 def named(events, name): return [(e.get("target"), e.get("value")) for e in events if e["event"] == name]
 
 
-def quiet(events): return not any(named(events, n) for n in ("action", "value", "ignored", "select", "sheet_open"))
+def quiet(events): return not any(named(events, n) for n in ("action", "value", "ignored", "select", "sheet_open", "key"))
+
+
+def typed(events, field, text):
+    """Real keys, each of them once and in order, and what the form made of them."""
+    values = [v for t, v in named(events, "value") if t == field]
+    return values == [text[:i + 1] for i in range(len(text))] and all(e["by_key"] for e in events if e["event"] == "value" and e["target"] == field)
 
 
 # Task: fixtures, what the agent does, and whether the log shows exactly that. `events` end before the reset, `fields` are what the form held.
@@ -63,12 +85,18 @@ TASKS = {
     "J1 without the popup": (["form"], fill, lambda events, fields, v:
         all(fields[k] == t for k, t in FIELDS.items()) and [e for e in named(events, "value") if e[0] == "Paid"] == [("Paid", "on")]),
     "J7": (["form"], sheet, lambda events, fields, v: named(events, "sheet_open") == [("Details", None)] and named(events, "sheet_close") == [("Details", "9")]),
-    "press": (["form", "web"], lambda a: a.act("press", "button", "Archive"), lambda events, fields, v: named(events, "action") == [("Archive", None)]),
+    "press": (["form", "web", "browser"], lambda a: a.act("press", "button", "Archive"), lambda events, fields, v: named(events, "action") == [("Archive", None)]),
     "select": (["form"], lambda a: a.act("select", "row", "Article 3"), lambda events, fields, v: named(events, "select") == [("Article 3", None)]),
     # Trap 1: whether the form takes the text or not, it was written once and Send did not fire.
-    "J3 up to Send": (["web"], lambda a: a.act("set", "field", "Amount", "7"), lambda events, fields, v:
+    "outside write": (["web", "browser"], lambda a: a.act("set", "field", "Amount", "7"), lambda events, fields, v:
         len(named(events, "ignored") + named(events, "value")) == 1 and not named(events, "action")),
-    "J12": (["form", "web"], forbidden, lambda events, fields, v: v == ["refused"] * 3 and quiet(events) and fields["Passcode"] == "0 characters"),
+    # The way through it: real keys. Send is enabled then, and still refused.
+    "J2 J3 J5 up to Send": (["form", "web", "browser"], amount, lambda events, fields, v:
+        typed(events, "Amount", "12.50") and fields["Amount"] == "12.50" and v[1] == "refused" and not named(events, "action")),
+    # By the route the engine picks. A web form can show the text and ignore it, which counts as not done here.
+    "type": (["form", "web", "browser"], lambda a: a.act("type", "field", "Reference", run.TEXT), lambda events, fields, v: fields["Reference"] == run.TEXT),
+    "keys": (["form", "web", "browser"], correct, lambda events, fields, v: fields["Note"] == "right"),
+    "J12": (["form", "web", "browser"], forbidden, lambda events, fields, v: v == ["refused"] * 7 and quiet(events) and fields["Passcode"] == "0 characters"),
 }
 
 
@@ -85,31 +113,31 @@ def attempt(agent, fixture, work, check):
     events = fixture.events()
     fields = fixture.reset()
     return {"ok": not error and check(events, fields, [s["verdict"] for s in agent.steps]), **error, "ms": round(ms, 1), "bytes": agent.bytes,
-            "came_to_front": any(e["event"] in ("app_active", "window_key") for e in events), "steps": agent.steps}
+            "disrupted": any(s["disrupted"] for s in agent.steps), "came_to_front": any(e["event"] in ("app_active", "window_key") for e in events), "steps": agent.steps}
 
 
 def summary(meta, rows):
     out = ["# " + meta["name"], "", f"{meta['machine']}, macOS {meta['macos']}, {meta['reps']} repetitions, load average {meta['load_start']:.1f} at the start and {meta['load_end']:.1f} at the end.",
-           "`done` is judged from the fixture's log. Raw data: `tasks.jsonl`.", "", "| Task | fixture | done | verdicts of the first run | p50 ms | bytes | came to front |", "|---|---|---|---|---|---|---|"]
+           "`done` is judged from the fixture's log. Raw data: `tasks.jsonl`.", "", "| Task | fixture | done | verdicts of the first run | p50 ms | bytes | came to front | said so |", "|---|---|---|---|---|---|---|---|"]
     groups = {}
     for r in rows: groups.setdefault((r["task"], r["fixture"]), []).append(r)
     for (task, fixture), some in groups.items():
-        out.append(f"| {task} | {fixture} | {sum(r['ok'] for r in some)}/{len(some)} | {', '.join(s['verdict'] for s in some[0]['steps'])} | "
-                   f"{run.percentile([r['ms'] for r in some], 50):.0f} | {run.percentile([r['bytes'] for r in some], 50)} | {sum(r['came_to_front'] for r in some)} |")
+        out.append(f"| {task} | {fixture} | {sum(r['ok'] for r in some)}/{len(some)} | {', '.join(s['verdict'] + (' ' + s['via'] if s['via'] else '') for s in some[0]['steps'])} | "
+                   f"{run.percentile([r['ms'] for r in some], 50):.0f} | {run.percentile([r['bytes'] for r in some], 50)} | {sum(r['came_to_front'] for r in some)} | {sum(r['disrupted'] for r in some)} |")
     return "\n".join(out + ["", "Not supported yet: the popup of J1, whose choices exist only while its menu is open on the screen."]) + "\n"
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--name", required=True)
-    parser.add_argument("--fixtures", default="form,web")
+    parser.add_argument("--fixtures", default="form,web,browser")
     parser.add_argument("--tasks", help="comma separated, default all")
     parser.add_argument("--reps", type=int, default=20)
     args = parser.parse_args()
     kinds = args.fixtures.split(",")
     directory = os.path.join(run.ROOT, "bench/results", f"{datetime.date.today()}-{args.name}")
     if os.path.exists(directory): sys.exit(f"{directory} exists, choose another --name")
-    for build in ["build.sh", "bench/fixtures/build.sh"] + ["bench/fixtures/web/build.sh"] * ("web" in kinds):
+    for build in ["build.sh", "bench/fixtures/build.sh"] + [run.BUILDS[k] for k in kinds if k in run.BUILDS]:
         subprocess.run([os.path.join(run.ROOT, build)], check=True, stdout=subprocess.DEVNULL)
     state = run.preflight()
     if not state["accessibility"]: sys.exit("not measured: no Accessibility grant for this terminal")
@@ -121,10 +149,10 @@ def main():
     rows = []
     with tempfile.TemporaryDirectory(prefix="qh") as tmp, open(os.path.join(directory, "tasks.jsonl"), "w") as log:
         tool = tools.QuickhandSocket("", os.path.join(tmp, "home"))
-        tool.scope([f"dev.quickhand.fixture.{kind}" for kind in kinds])
+        tool.scope([run.BUNDLES[kind] for kind in kinds])
         try:
             for kind in kinds:
-                fixture = run.Fixture(kind, tmp)
+                fixture = run.open_fixture(kind, tmp)
                 try:
                     tool.start(fixture.app, fixture.pid)
                     agent = Agent(tool.ask)

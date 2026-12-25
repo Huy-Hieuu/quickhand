@@ -5,7 +5,11 @@ final class FakeDesktop: Desktop {
     var trusted = true, locked = false, running: [App] = [], open: [Int32: [Int]] = [:]
     func apps() -> [App] { running }
     func windows(of app: App) -> [Int]? { open[app.pid] }
-    var owners: [Int: App] = [:]
+    var owners: [Int: App] = [:], front: Int32 = 1, back: [Int32] = []
+    func isMain(_ window: Int, of app: App) -> Bool { open[app.pid]?.first == window }
+    func isFront(_ app: App) -> Bool { front == app.pid }
+    func top() -> Int32? { front }
+    func bringBack(_ pid: Int32) -> Bool { front = pid; back.append(pid); return true }
     func owner(of handle: Int) -> App? { owners[handle] ?? running.first { open[$0.pid]?.contains(handle) == true } ?? running.first }
 }
 

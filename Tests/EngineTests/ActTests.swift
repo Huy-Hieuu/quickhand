@@ -173,7 +173,7 @@ final class Office {
 
 @Test func badSteps() {
     let o = Office(), amount = o.ref("Amount")
-    for args in [["act"], ["act", "press"], ["act", "set", amount], ["act", "press", amount, "x"], ["act", "type", amount, "x"], ["act", "press", amount, "--foreground", "x"]] {
+    for args in [["act"], ["act", "press"], ["act", "set", amount], ["act", "press", amount, "x"], ["act", "type", amount], ["act", "press", amount, "--via", "ax"], ["act", "type", amount, "x", "--via", "foreground"], ["act", "key", amount, "hyper+a"], ["act", "key", amount, "cmd+"], ["act", "press", amount, "--foreground", "x"]] {
         #expect(o.session.answer(args, client: "a").text.hasPrefix("bad_request "), "\(args)")
     }
     #expect(o.ask("act", "press", "e999").text.hasPrefix("not_found "))

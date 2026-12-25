@@ -1,6 +1,6 @@
 import ApplicationServices
 
-/// Rung 1: accessibility actions and attribute writes, and nothing else (R26). No event is posted and no app is activated.
+/// Rung 1: accessibility actions and attribute writes (R26). No event is posted and no app is activated.
 extension AXTree {
     public func press(_ handle: AXUIElement) -> Delivery {
         var names: CFArray?
@@ -28,6 +28,31 @@ extension AXTree {
         return delivery(AXUIElementSetAttributeValue(handle, kAXSelectedAttribute as CFString, kCFBooleanTrue))
     }
 
+    public func insert(_ handle: AXUIElement, _ text: String) -> Delivery {
+        guard let old = attribute(handle, kAXValueAttribute) as? String else { return .refused("its text cannot be read") }
+        if old.isEmpty { return write(handle, .text(text)) }
+        // Without the focus a native field counts as selected from end to end, and the text would replace what is there.
+        if attribute(handle, kAXFocusedAttribute) as? Bool != true, !cursorToEnd(handle) { return .refused("the cursor cannot be put behind its text") }
+        guard settable(handle, kAXSelectedTextAttribute) else { return .refused("no text can be inserted") }
+        return delivery(AXUIElementSetAttributeValue(handle, kAXSelectedTextAttribute as CFString, text as CFString))
+    }
+
+    public func focus(_ handle: AXUIElement) -> Delivery {
+        guard settable(handle, kAXFocusedAttribute) else { return .refused("it cannot take the focus") }
+        return delivery(AXUIElementSetAttributeValue(handle, kAXFocusedAttribute as CFString, kCFBooleanTrue))
+    }
+
+    public func cursorToEnd(_ handle: AXUIElement) -> Bool {
+        guard let length = (attribute(handle, kAXValueAttribute) as? String)?.utf16.count else { return false }
+        if length == 0 { return true }
+        var range = CFRange(location: length, length: 0)
+        guard settable(handle, kAXSelectedTextRangeAttribute), let value = AXValueCreate(.cfRange, &range),
+              AXUIElementSetAttributeValue(handle, kAXSelectedTextRangeAttribute as CFString, value) == .success,
+              let now = attribute(handle, kAXSelectedTextRangeAttribute), CFGetTypeID(now) == AXValueGetTypeID() else { return false }
+        var got = CFRange()
+        return AXValueGetValue(now as! AXValue, .cfRange, &got) && got.location == length && got.length == 0
+    }
+
     private func settable(_ handle: AXUIElement, _ name: String) -> Bool {
         var yes: DarwinBoolean = false
         return AXUIElementIsAttributeSettable(handle, name as CFString, &yes) == .success && yes.boolValue
@@ -42,23 +67,29 @@ extension AXTree {
         }
     }
 
-    private final class Heard { var last = DispatchTime.now().uptimeNanoseconds }
+    private final class Heard { var last = DispatchTime.now().uptimeNanoseconds, any = false }
 
     private static let changes = [
         kAXValueChangedNotification, kAXUIElementDestroyedNotification, kAXCreatedNotification, kAXLayoutChangedNotification, kAXTitleChangedNotification,
         kAXSelectedRowsChangedNotification, kAXSelectedChildrenChangedNotification, kAXRowCountChangedNotification, kAXFocusedUIElementChangedNotification,
         kAXWindowCreatedNotification, kAXSheetCreatedNotification, kAXFocusedWindowChangedNotification,
+        kAXSelectedTextChangedNotification,
     ]
 
     /// Runs the step and waits until the app is quiet: no notification for 30 ms, at most 1.5 s (R23).
-    public func settled(_ window: AXUIElement, _ body: () -> Delivery) -> Delivery {
+    /// After posted events the first notification may take up to 300 ms, because posting says nothing about arriving.
+    public func settled(_ window: AXUIElement, late: Bool, _ body: () -> Delivery) -> Delivery {
         let ms: UInt64 = 1_000_000
         var pid = pid_t(), made: AXObserver?
         let heard = Heard()
-        let callback: AXObserverCallback = { _, _, _, heard in Unmanaged<Heard>.fromOpaque(heard!).takeUnretainedValue().last = DispatchTime.now().uptimeNanoseconds }
+        let callback: AXObserverCallback = { _, _, _, heard in
+            let heard = Unmanaged<Heard>.fromOpaque(heard!).takeUnretainedValue()
+            heard.last = DispatchTime.now().uptimeNanoseconds
+            heard.any = true
+        }
         guard AXUIElementGetPid(window, &pid) == .success, AXObserverCreate(pid, callback, &made) == .success, let observer = made else {
             let result = body()
-            usleep(100_000)     // deaf, so a fixed wait has to do
+            usleep(late ? 300_000 : 100_000)     // deaf, so a fixed wait has to do
             return result
         }
         let app = AXUIElementCreateApplication(pid)
@@ -70,8 +101,9 @@ extension AXTree {
         if case .refused = result { return result }
         let start = DispatchTime.now().uptimeNanoseconds
         heard.last = start
+        heard.any = false
         while true {
-            let now = DispatchTime.now().uptimeNanoseconds, end = min(heard.last + 30 * ms, start + 1500 * ms)
+            let now = DispatchTime.now().uptimeNanoseconds, end = min(heard.last + (late && !heard.any ? 300 : 30) * ms, start + 1500 * ms)
             if now >= end { break }
             CFRunLoopRunInMode(.defaultMode, Double(end - now) / 1e9, true)
         }

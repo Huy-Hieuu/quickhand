@@ -46,6 +46,15 @@ public protocol Tree {
     func write(_ handle: Handle, _ value: Value) -> Delivery
     /// Makes a row the only selected one.
     func select(_ handle: Handle) -> Delivery
-    /// Runs one of the three above and returns when the app has come to rest.
-    func settled(_ window: Handle, _ body: () -> Delivery) -> Delivery
+    /// Puts a text in at the cursor, or at the end when the element does not have the focus. Never over a text that is there.
+    func insert(_ handle: Handle, _ text: String) -> Delivery
+    func focus(_ handle: Handle) -> Delivery
+    /// Puts the cursor behind the text. False when that cannot be done.
+    func cursorToEnd(_ handle: Handle) -> Bool
+    var canPost: Bool { get }
+    /// Key events to the process of a window. They reach whatever has the focus there.
+    func post(_ keys: [Key], _ window: Handle) -> Delivery
+    /// Runs one of the calls above and returns when the app has come to rest.
+    /// `late`: the call returns before the app has seen it, so the first sign of it is waited for.
+    func settled(_ window: Handle, late: Bool, _ body: () -> Delivery) -> Delivery
 }

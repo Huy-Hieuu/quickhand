@@ -53,13 +53,16 @@ public struct Policy {
     /// Why a step is sensitive (R33), or nil. A label can only ever make a step sensitive, never allowed.
     func sensitive(_ step: Step, _ line: Line, _ facts: Facts) -> String? {
         if facts.subrole == "AXSecureTextField" { return "secure" }
+        if step.verb == .key, let why = step.chord!.sensitive(on: line.kind) { return why }
+        // The title of a window names a document and not what a key does.
+        if step.verb == .key && line.kind == .window { return nil }
         // A label of signs only is an icon, which says nothing about what it does.
         if Self.letters(line.label).isEmpty { return "unlabeled" }
         var names = [line.label, facts.title, facts.description, facts.identifier]
         if line.kind == .popup, let value = step.value { names.append(value) }
         // Inside a word too, so "Resend", "btnSend" and "sign-in" count. The price is that "Reorder" and "Postal code" do as well.
         if let verb = verbs.first(where: { verb in names.contains { Self.letters($0).contains(verb) } }) { return verb }
-        if step.verb == .set, line.kind == .field, step.value!.contains(where: \.isNewline) { return "line-break" }
+        if step.verb == .set || step.verb == .type, line.kind == .field, step.value!.contains(where: \.isNewline) { return "line-break" }
         return nil
     }
 

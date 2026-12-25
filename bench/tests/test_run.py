@@ -202,7 +202,7 @@ class T(test_run.FakeTool):
         return super().read()
 class Shot(T): mode = "with screenshot"
 fixture = F()
-run.Fixture = lambda *a: fixture
+run.open_fixture = lambda *a: fixture
 tools.ALL = [T, Shot]
 sys.argv = ["run.py", "--name", "t", "--read-only", "--reps", "50", "--warmup", "0", "--fixtures", "form"]
 run.main()

@@ -15,6 +15,8 @@ struct Failure: Error {
 public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
     static var keptWindows: Int { 32 }
     let tree: T, desktop: D, reader: Reader<T>, policy: () throws -> Policy, log: (Record) throws -> Void
+    /// Routes that brought an app to the front once, as pid and route (R28).
+    var spoiled = Set<String>()
     var shown: [String: [T.Handle: [Line]]] = [:]
 
     /// The policy is asked for on every request, so a change to it counts at once. Without one nothing can be operated.
