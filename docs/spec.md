@@ -5,7 +5,8 @@ Status: the engine process, the CLI client, `see` and `find` exist (R1 to R5, R9
 `wait`, the MCP front, `doctor`, the bundle and its signing step exist (R6 to R8, R39 to R41).
 The presence check of R35 and the approvals of R36 are written, and R35 is not verified.
 So they are not connected in what ships: every sensitive step is refused, and no setting changes that.
-Not built yet: the foreground route, and `look`.
+`look` exists in the engine and the command line, and has not seen a live window yet.
+Not built yet: the foreground route.
 This document says what to build, what numbers it must reach, how those numbers are measured, and which results would prove the design wrong.
 The reasons are in `design.md` and the evidence in `research.md`.
 
@@ -50,7 +51,7 @@ Both exist because an MCP client wants typed tools and a shell wants a command, 
 | `see` | Lines of one window, or the diff since this client last saw it | reads |
 | `find` | The few best matching elements for a text and optional role | reads |
 | `act` | One or more steps, each with an optional expectation | acts |
-| `look` | Text-first visual fallback for one window | reads |
+| `look` | An image of one window or of one element's part of it, when the text is not enough | reads |
 | `wait` | Block until an expectation holds or a time limit passes, 10 s at most, then what changed. Other clients wait meanwhile | reads |
 | `doctor` | Permission and health report, never prompts | local |
 | `approve ID` | Asks for the human presence check of R35 for one waiting step. Always refused before that check is verified | local |
@@ -178,6 +179,21 @@ Only a menu path ends at `then`, `expect` or a word with two dashes.
 
 Codes: `no_permission`, `screen_locked`, `out_of_scope`, `not_found`, `stale`, `ambiguous`, `refused`, `needs_permission`, `timeout`, `app_not_responding`, `no_tree`, `bad_request`.
 
+### 3.7a Images
+
+- **R43.** `look` gives an image of one window (`--app`, `--window`) or of the part of it that a ref takes, also when other windows cover it.
+  The first version of this verb was to answer with recognized text and refs that carry a position.
+  The image comes first now, because it is what an agent lacks when the text is not enough, and an agent reads an image itself.
+- **R44.** Text comes first: a window that has readable elements and that this client has not seen as text is `refused`.
+- **R45.** Before an image leaves the engine, these are painted black: every secure field, every field that the gate of R33 calls sensitive, and every element of an app that is never read.
+  Buttons stay visible even when pressing them is sensitive, because their label is no secret and an icon without a label is what `look` is for.
+  The engine looks for these places before and after it takes the image, and an image during which anything moved is thrown away.
+  When the search cannot finish, or a secret does not say where it is, there is no image.
+  A window that names no elements gives an image with nothing blacked out, and the reply says so.
+- **R46.** An image has at most 1,280 pixels on its longer side and at most 300,000 bytes: PNG, or JPEG when that is too large, or smaller.
+- **R47.** Without the Screen Recording permission `look` answers `no_permission` with the settings entry, and calls nothing that could raise a prompt.
+  Everything else works without that permission.
+
 ### 3.8 Not supported in the background
 
 The engine uses supported public calls only: the Accessibility API, `CGEventPostToPid` and ScreenCaptureKit.
@@ -194,7 +210,8 @@ They are refused, or end as `no_change` or `unverified`, and the engine does not
 | Chromium and Electron apps whose tree is still switched off | They build it only when asked, and the engine does not ask yet | Source of cua-driver. F3 switches its own tree on |
 | Scrolling an area without page actions | Wheel events need the place of the pointer | F3 and F4 will show whether Chromium has page actions |
 | Drag and drop, and hover | They need the real pointer | Not tried |
-| Windows with no tree, before `look` exists | Nothing to name as a target | By design |
+| Acting in a window with no tree | `look` shows it, and there is nothing to name as a target | By design |
+| An image of a sheet or of a minimized window | A sheet is a window of its own for the system, and it is left out so that no secret in it slips through | Not tried |
 | Any action while the screen is locked | The lock hides the windows | Text of cua-driver |
 | Secure fields and every other sensitive step | Off until R35 is verified | R34 |
 

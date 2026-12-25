@@ -131,6 +131,18 @@ class Engine(unittest.TestCase):
         r = self.run_client("approve", "00000000")
         self.assertEqual((r.returncode, r.stderr), (1, "refused sensitive actions are off, so there is nothing to approve\n"))
 
+    def test_look_leaves_no_file_behind(self):
+        """Without the permission or a window there is no image, and then no empty file either. A file that exists is never written over."""
+        self.serve()
+        out = self.dir + "/image"
+        r = self.run_client("look", "--app", "no such app", "--out", out)
+        self.assertEqual((r.returncode, r.stdout), (1, ""))
+        self.assertFalse(os.path.exists(out))
+        with open(out, "w") as f: f.write("mine")
+        self.assertIn("File exists", self.run_client("look", "--app", "no such app", "--out", out).stderr)
+        with open(out) as f: self.assertEqual(f.read(), "mine")
+        self.assertIn("--out", self.run_client("look", "--app", "x").stderr)
+
     def test_doctor(self):
         with open(self.dir + "/policy.txt", "w") as f: f.write("allow org.example.ledger\n")
         self.serve()

@@ -43,7 +43,7 @@ public struct Health {
         return Reply(ok: accessibility && events, text: [
             line("accessibility", accessibility, "everything", "Accessibility"),
             line("key events", events, "typing with real keys", "Accessibility"),
-            "screen recording: " + (recording ? "granted, and not used by anything yet" : "not granted, and not needed by anything yet"),
+            line("screen recording", recording, "look only, which gives images", "Screen & System Audio Recording"),
             "screen: " + (locked ? "locked, no window can be read now" : "unlocked"),
             "engine: " + (ownIdentity ? "started by the system, with permissions of its own"
                           : "started by another program, so the permissions are that program's. For its own: quickhand stop, then any other command"),

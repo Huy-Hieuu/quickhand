@@ -75,5 +75,8 @@ private func call(_ front: MCP, _ tool: String, _ arguments: String) -> String {
     #expect(h.reply.text.contains("\"My certificate\", a rebuild"))
     #expect(h.reply.text.contains("such as your terminal"))
     (h.accessibility, h.events) = (true, true)
+    // Without images it still works, and that is what the exit code says.
+    #expect(h.reply.ok && h.reply.text.contains("Privacy & Security > Screen & System Audio Recording > "))
+    h.recording = true
     #expect(h.reply.ok && !h.reply.text.contains("System Settings"))
 }

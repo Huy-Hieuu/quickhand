@@ -5,6 +5,8 @@ public struct Reply: Codable, Equatable {
     public var text: String
     /// Only when the request asked for them.
     public var times: Times?
+    /// Only from `look`.
+    public var image: Picture?
     public init(ok: Bool, text: String) { self.ok = ok; self.text = text }
 }
 
@@ -24,6 +26,8 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
     var shown: [String: [T.Handle: [Line]]] = [:]
     /// nil while sensitive actions are off, and then nothing can be approved (R34).
     let approvals: Approvals?
+    /// Without one there are no images.
+    public var camera: (any Camera)?
     private var lastApps: [String: (App, UInt64)] = [:]
 
     /// The policy is asked for on every request, so a change to it counts at once. Without one nothing can be operated.
@@ -52,6 +56,7 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
         do {
             let args = try Arguments(args)
             if args.verb == "approve" { return Reply(ok: true, text: try approve(args, client)) }
+            if args.verb == "look" { return try look(args, client) }
             return args.verb == "act" ? try act(args.words, client) : args.verb == "wait" ? try wait(args, client) : Reply(ok: true, text: try run(args, client))
         }
         catch let error as Failure { return Reply(ok: false, text: "\(error.code.rawValue) \(error.reason)") }
@@ -96,7 +101,7 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
             // "Not there" is only true of a whole window.
             if lines.isEmpty, reading.stopped != nil { throw Failure(.timeout, "no match so far, and it may still exist: \(reading.footer)") }
             return (lines.map { $0.text() } + ["(\(lines.count) shown of \(reading.footer))"] + (note.map { [$0] } ?? [])).joined(separator: "\n")
-        default: throw Failure(.bad_request, "unknown verb, use apps, see, find, act or wait")
+        default: throw Failure(.bad_request, "unknown verb, use apps, see, find, act, wait or look")
         }
     }
 
@@ -216,7 +221,7 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
     }
 
     /// The window a read is about. A read never fails because there are several (R9), it says which one it took.
-    private func target(_ args: Arguments) throws -> (T.Handle, String?) {
+    func target(_ args: Arguments) throws -> (T.Handle, String?) {
         guard let name = args["app"] else { throw Failure(.bad_request, "--app is missing, see: quickhand apps") }
         try permitted()
         let matches = try appsToRead(name), app = matches[0]
