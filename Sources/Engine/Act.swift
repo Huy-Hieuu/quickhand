@@ -55,7 +55,7 @@ extension Session {
         for (window, title, lines) in course.windows where course.touched.contains(window) {
             if course.touched.count > 1 { out.append("in \(quote(title)):") }
             if let now = course.fresh[window] ?? (try? read(window)) {
-                out.append(diff(from: lines, to: now))
+                out.append(meter.clock(\.text) { diff(from: lines, to: now) })
                 if shown[client]?[window] != nil { shown[client]![window] = now.lines }
             } else if desktop.locked { out.append("the screen is locked, so the window cannot be read") }
             else if case .dead = tree.look(window) { out.append("- \(quote(title)) is gone") }

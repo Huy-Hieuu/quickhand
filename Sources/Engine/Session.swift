@@ -1,6 +1,8 @@
 public struct Reply: Codable, Equatable {
     public var ok: Bool
     public var text: String
+    /// Only when the request asked for them.
+    public var times: Times?
     public init(ok: Bool, text: String) { self.ok = ok; self.text = text }
 }
 
@@ -14,18 +16,25 @@ struct Failure: Error {
 /// Answers requests, one at a time. Holds the refs and what each client was last shown.
 public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
     static var keptWindows: Int { 32 }
-    let tree: T, desktop: D, reader: Reader<T>, policy: () throws -> Policy, log: (Record) throws -> Void
+    let tree: T, desktop: D, reader: Reader<T>, policy: () throws -> Policy, log: (Record) throws -> Void, meter: Meter
     /// Routes that brought an app to the front once, as pid and route (R28).
     var spoiled = Set<String>()
     var shown: [String: [T.Handle: [Line]]] = [:]
 
     /// The policy is asked for on every request, so a change to it counts at once. Without one nothing can be operated.
-    public init(tree: T, desktop: D, policy: @escaping () throws -> Policy = { Policy() }, log: @escaping (Record) throws -> Void = { _ in }) {
-        self.tree = tree; self.desktop = desktop; self.policy = policy; self.log = log
+    public init(tree: T, desktop: D, policy: @escaping () throws -> Policy = { Policy() }, log: @escaping (Record) throws -> Void = { _ in }, meter: Meter = Meter()) {
+        self.tree = tree; self.desktop = desktop; self.policy = policy; self.log = log; self.meter = meter
         reader = Reader(tree)
     }
 
-    public func answer(_ args: [String], client: String) -> Reply {
+    public func answer(_ args: [String], client: String, times: Bool = false) -> Reply {
+        meter.reset()
+        var reply = meter.clock(\.total) { answer(args, client) }
+        if times { reply.times = meter.times }
+        return reply
+    }
+
+    private func answer(_ args: [String], _ client: String) -> Reply {
         do {
             let args = try Arguments(args)
             return args.verb == "act" ? try act(args.words, client) : Reply(ok: true, text: try run(args, client))
@@ -47,7 +56,7 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
             guard let query = args.words.first, !query.isEmpty else { throw Failure(.bad_request, "find needs a text") }
             let (window, note) = try target(args)
             let reading = try read(window)
-            let lines = Engine.find(query, role: args["role"], in: reading)
+            let lines = meter.clock(\.text) { Engine.find(query, role: args["role"], in: reading) }
             // "Not there" is only true of a whole window.
             if lines.isEmpty, reading.stopped != nil { throw Failure(.timeout, "no match so far, and it may still exist: \(reading.footer)") }
             return (lines.map { $0.text() } + ["(\(lines.count) shown of \(reading.footer))"] + (note.map { [$0] } ?? [])).joined(separator: "\n")
@@ -66,7 +75,7 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
         // shortcut: past 64 clients the others get one full block again, evict by age if that ever shows
         if shown[client] == nil && shown.count >= 64 { shown = [:] }
         shown[client, default: [:]][window] = reading.lines
-        let text = before == nil || args["all"] != nil ? block(reading) : diff(from: before!, to: reading)
+        let text = meter.clock(\.text) { before == nil || args["all"] != nil ? block(reading) : diff(from: before!, to: reading) }
         return note.map { $0 + "\n" + text } ?? text
     }
 

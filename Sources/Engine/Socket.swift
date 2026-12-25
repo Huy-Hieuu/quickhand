@@ -3,6 +3,8 @@ import Foundation
 public struct Request: Codable {
     public var client: String
     public var args: [String]
+    /// Asks for `times` in the reply. For measuring.
+    public var times: Bool?
     public init(client: String, args: [String]) { self.client = client; self.args = args }
 }
 

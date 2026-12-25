@@ -52,8 +52,8 @@ do {
     case "serve":
         let tree = AXTree()
         let directory = try engineDirectory()
-        let session = Session(tree: tree, desktop: LiveDesktop(tree), policy: { try Policy.load(directory) }, log: { try append($0, directory) })
-        try serve(directory) { session.answer($0.args, client: $0.client) }
+        let session = Session(tree: tree, desktop: LiveDesktop(tree), policy: { try Policy.load(directory) }, log: { try append($0, directory) }, meter: tree.meter)
+        try serve(directory) { session.answer($0.args, client: $0.client, times: $0.times ?? false) }
     default:
         let directory = try engineDirectory()
         let running = try Connection.open(directory)

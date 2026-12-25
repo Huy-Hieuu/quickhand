@@ -69,6 +69,7 @@ public final class Reader<T: Tree> {
         var walk = Walk(deadline: start + UInt64(budget.seconds * 1e9), nodes: budget.nodes)
         visit(from ?? window, 0, nil, 0, &walk)
         bind(&walk, window)
+        visited = Array(walk.seen)
         if tree.timeouts > timeouts { walk.reading.stopped = "the app did not answer" }
         walk.reading.milliseconds = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6
         return walk.reading
@@ -209,6 +210,9 @@ public final class Reader<T: Tree> {
         bind(&walk, window)
         return walk.reading.lines[0]
     }
+
+    /// Every element the last read looked at, printed or not. For bench/floor.
+    public private(set) var visited: [T.Handle] = []
 
     var windows: Set<T.Handle> { Set(entries.values.map(\.window)) }
 

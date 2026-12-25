@@ -31,18 +31,23 @@ public struct LiveDesktop: Desktop {
     private let tree: AXTree
     public init(_ tree: AXTree) { self.tree = tree }
 
-    public var trusted: Bool { AXIsProcessTrusted() }
-    public var locked: Bool { (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool ?? false }
+    public var trusted: Bool { tree.meter.clock(\.system) { AXIsProcessTrusted() } }
+    public var locked: Bool {
+        tree.meter.clock(\.system) { (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool ?? false }
+    }
 
     /// From the window list and not from NSWorkspace, whose list only updates while a main run loop turns.
     public func apps() -> [App] {
-        let windows = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-        var seen = Set<pid_t>()
-        return windows.compactMap { window in
-            guard window[kCGWindowLayer as String] as? Int == 0, let pid = window[kCGWindowOwnerPID as String] as? pid_t, seen.insert(pid).inserted,
-                  let app = NSRunningApplication(processIdentifier: pid), app.activationPolicy != .prohibited else { return nil }
-            return App(pid: pid, name: app.localizedName ?? "", bundle: app.bundleIdentifier ?? "")
+        tree.meter.clock(\.system) {
+            let windows = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+            var seen = Set<pid_t>()
+            return windows.compactMap { window in
+                guard window[kCGWindowLayer as String] as? Int == 0, let pid = window[kCGWindowOwnerPID as String] as? pid_t, seen.insert(pid).inserted,
+                      let app = NSRunningApplication(processIdentifier: pid), app.activationPolicy != .prohibited else { return nil }
+                return App(pid: pid, name: app.localizedName ?? "", bundle: app.bundleIdentifier ?? "")
+        
         }
+    }
     }
 
     public func owner(of handle: AXUIElement) -> App? {
@@ -64,18 +69,18 @@ public struct LiveDesktop: Desktop {
     }
 
     public func top() -> pid_t? {
-        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        let windows = tree.meter.clock(\.system) { CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? [] }
         return windows.first { $0[kCGWindowLayer as String] as? Int == 0 }?[kCGWindowOwnerPID as String] as? pid_t
     }
 
     public func bringBack(_ pid: pid_t) -> Bool {
-        AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), kAXFrontmostAttribute as CFString, kCFBooleanTrue) == .success
+        tree.meter.trip { AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), kAXFrontmostAttribute as CFString, kCFBooleanTrue) } == .success
     }
 
     public func windows(of app: App) -> [AXUIElement]? {
         let element = AXUIElementCreateApplication(app.pid)
         var raw: AnyObject?
-        let error = AXUIElementCopyAttributeValue(element, kAXWindowsAttribute as CFString, &raw)
+        let error = tree.meter.trip { AXUIElementCopyAttributeValue(element, kAXWindowsAttribute as CFString, &raw) }
         if error == .cannotComplete { return nil }
         var windows = raw as? [AXUIElement] ?? []
         if let main = tree.attribute(element, kAXMainWindowAttribute), CFGetTypeID(main) == AXUIElementGetTypeID() {

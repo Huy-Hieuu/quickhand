@@ -4,17 +4,17 @@ import ApplicationServices
 extension AXTree {
     public func press(_ handle: AXUIElement) -> Delivery {
         var names: CFArray?
-        guard AXUIElementCopyActionNames(handle, &names) == .success, let names = names as? [String] else { return .refused("it does not say what it can do") }
+        guard meter.trip({ AXUIElementCopyActionNames(handle, &names) }) == .success, let names = names as? [String] else { return .refused("it does not say what it can do") }
         // Not AXConfirm, which submits, and not AXShowMenu, which opens a menu on the screen.
         guard let action = [kAXPressAction, kAXPickAction].first(where: names.contains) else { return .refused("it has no press action") }
-        return delivery(AXUIElementPerformAction(handle, action as CFString))
+        return delivery(meter.trip { AXUIElementPerformAction(handle, action as CFString) })
     }
 
     public func write(_ handle: AXUIElement, _ value: Value) -> Delivery {
         guard settable(handle, kAXValueAttribute) else { return .refused("its value cannot be written, and nothing else was tried") }
         return switch value {
-        case .text(let text): delivery(AXUIElementSetAttributeValue(handle, kAXValueAttribute as CFString, text as CFString))
-        case .number(let number): delivery(AXUIElementSetAttributeValue(handle, kAXValueAttribute as CFString, number as CFNumber))
+        case .text(let text): delivery(meter.trip { AXUIElementSetAttributeValue(handle, kAXValueAttribute as CFString, text as CFString) })
+        case .number(let number): delivery(meter.trip { AXUIElementSetAttributeValue(handle, kAXValueAttribute as CFString, number as CFNumber) })
         }
     }
 
@@ -22,10 +22,10 @@ extension AXTree {
         // The list first, because writing there replaces the selection instead of adding to it.
         if let list = attribute(handle, kAXParentAttribute), CFGetTypeID(list) == AXUIElementGetTypeID() {
             let list = list as! AXUIElement
-            if settable(list, kAXSelectedRowsAttribute) { return delivery(AXUIElementSetAttributeValue(list, kAXSelectedRowsAttribute as CFString, [handle] as CFArray)) }
+            if settable(list, kAXSelectedRowsAttribute) { return delivery(meter.trip { AXUIElementSetAttributeValue(list, kAXSelectedRowsAttribute as CFString, [handle] as CFArray) }) }
         }
         guard settable(handle, kAXSelectedAttribute) else { return .refused("it cannot be selected") }
-        return delivery(AXUIElementSetAttributeValue(handle, kAXSelectedAttribute as CFString, kCFBooleanTrue))
+        return delivery(meter.trip { AXUIElementSetAttributeValue(handle, kAXSelectedAttribute as CFString, kCFBooleanTrue) })
     }
 
     public func insert(_ handle: AXUIElement, _ text: String) -> Delivery {
@@ -34,12 +34,12 @@ extension AXTree {
         // Without the focus a native field counts as selected from end to end, and the text would replace what is there.
         if attribute(handle, kAXFocusedAttribute) as? Bool != true, !cursorToEnd(handle) { return .refused("the cursor cannot be put behind its text") }
         guard settable(handle, kAXSelectedTextAttribute) else { return .refused("no text can be inserted") }
-        return delivery(AXUIElementSetAttributeValue(handle, kAXSelectedTextAttribute as CFString, text as CFString))
+        return delivery(meter.trip { AXUIElementSetAttributeValue(handle, kAXSelectedTextAttribute as CFString, text as CFString) })
     }
 
     public func focus(_ handle: AXUIElement) -> Delivery {
         guard settable(handle, kAXFocusedAttribute) else { return .refused("it cannot take the focus") }
-        return delivery(AXUIElementSetAttributeValue(handle, kAXFocusedAttribute as CFString, kCFBooleanTrue))
+        return delivery(meter.trip { AXUIElementSetAttributeValue(handle, kAXFocusedAttribute as CFString, kCFBooleanTrue) })
     }
 
     public func cursorToEnd(_ handle: AXUIElement) -> Bool {
@@ -47,7 +47,7 @@ extension AXTree {
         if length == 0 { return true }
         var range = CFRange(location: length, length: 0)
         guard settable(handle, kAXSelectedTextRangeAttribute), let value = AXValueCreate(.cfRange, &range),
-              AXUIElementSetAttributeValue(handle, kAXSelectedTextRangeAttribute as CFString, value) == .success,
+              meter.trip({ AXUIElementSetAttributeValue(handle, kAXSelectedTextRangeAttribute as CFString, value) }) == .success,
               let now = attribute(handle, kAXSelectedTextRangeAttribute), CFGetTypeID(now) == AXValueGetTypeID() else { return false }
         var got = CFRange()
         return AXValueGetValue(now as! AXValue, .cfRange, &got) && got.location == length && got.length == 0
@@ -58,9 +58,9 @@ extension AXTree {
         var at = handle
         for _ in 0..<20 {
             var names: CFArray?
-            if AXUIElementCopyActionNames(at, &names) == .success, (names as? [String])?.contains(action) == true {
+            if meter.trip({ AXUIElementCopyActionNames(at, &names) }) == .success, (names as? [String])?.contains(action) == true {
                 for page in 0..<pages {
-                    let result = delivery(AXUIElementPerformAction(at, action as CFString))
+                    let result = delivery(meter.trip { AXUIElementPerformAction(at, action as CFString) })
                     // Refused half way is no longer "nothing happened".
                     if result != .done { return page == 0 ? result : .unknown }
                 }
@@ -74,7 +74,7 @@ extension AXTree {
 
     private func settable(_ handle: AXUIElement, _ name: String) -> Bool {
         var yes: DarwinBoolean = false
-        return AXUIElementIsAttributeSettable(handle, name as CFString, &yes) == .success && yes.boolValue
+        return meter.trip { AXUIElementIsAttributeSettable(handle, name as CFString, &yes) } == .success && yes.boolValue
     }
 
     /// Only the errors that say the element cannot do this prove that nothing happened.
@@ -112,7 +112,7 @@ extension AXTree {
             return result
         }
         let app = AXUIElementCreateApplication(pid)
-        for name in Self.changes where AXObserverAddNotification(observer, app, name as CFString, Unmanaged.passUnretained(heard).toOpaque()) == .cannotComplete { break }
+        for name in Self.changes where meter.trip({ AXObserverAddNotification(observer, app, name as CFString, Unmanaged.passUnretained(heard).toOpaque()) }) == .cannotComplete { break }
         let source = AXObserverGetRunLoopSource(observer)
         CFRunLoopAddSource(CFRunLoopGetCurrent(), source, .defaultMode)
         defer { CFRunLoopRemoveSource(CFRunLoopGetCurrent(), source, .defaultMode) }
@@ -121,10 +121,12 @@ extension AXTree {
         let start = DispatchTime.now().uptimeNanoseconds
         heard.last = start
         heard.any = false
-        while true {
-            let now = DispatchTime.now().uptimeNanoseconds, end = min(heard.last + (late && !heard.any ? 300 : 30) * ms, start + UInt64(limit) * ms)
-            if now >= end { break }
-            CFRunLoopRunInMode(.defaultMode, Double(end - now) / 1e9, true)
+        meter.clock(\.settle) {
+            while true {
+                let now = DispatchTime.now().uptimeNanoseconds, end = min(heard.last + (late && !heard.any ? 300 : 30) * ms, start + UInt64(limit) * ms)
+                if now >= end { break }
+                CFRunLoopRunInMode(.defaultMode, Double(end - now) / 1e9, true)
+            }
         }
         return withExtendedLifetime(heard) { result }
     }
