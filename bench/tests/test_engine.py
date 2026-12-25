@@ -1,5 +1,5 @@
 """The engine process, its socket and the CLI client, as far as they work without the Accessibility permission."""
-import json, os, shutil, socket, subprocess, tempfile, threading, time, unittest
+import glob, json, os, shutil, socket, subprocess, tempfile, threading, time, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -117,6 +117,19 @@ class Engine(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("not signed with", r.stderr)
         self.assertEqual(os.stat(self.app + "/Contents/MacOS/quickhand").st_ino, before)
+
+    def test_nothing_that_ships_can_approve(self):
+        """The finger of the tests is in the test target only, and sensitive actions are off in what ships."""
+        def has(path, name):
+            with open(path, "rb") as f: return name in f.read()
+        shipped = self.app + "/Contents/MacOS/quickhand"
+        self.assertFalse(has(shipped, b"FakePresence"))
+        self.assertTrue(has(shipped, b"Approvals"))         # names of types are in there, so the line above means something
+        tests = glob.glob(ROOT + "/.build/debug/*.xctest/Contents/MacOS/*")
+        if tests: self.assertTrue(any(has(t, b"FakePresence") for t in tests))
+        self.serve()
+        r = self.run_client("approve", "00000000")
+        self.assertEqual((r.returncode, r.stderr), (1, "refused sensitive actions are off, so there is nothing to approve\n"))
 
     def test_doctor(self):
         with open(self.dir + "/policy.txt", "w") as f: f.write("allow org.example.ledger\n")

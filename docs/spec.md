@@ -3,8 +3,9 @@
 Status: the engine process, the CLI client, `see` and `find` exist (R1 to R5, R9, R11 to R21).
 `act` takes up to 16 steps through accessibility calls or key events to the process, behind the gate (R10, R22 to R29, R31 to R34, R37, R38).
 `wait`, the MCP front, `doctor`, the bundle and its signing step exist (R6 to R8, R39 to R41).
-The presence check of R35 is written, not verified, and not connected to anything: every sensitive step is still refused.
-Not built yet: the foreground route, approvals (R36), and `look`.
+The presence check of R35 and the approvals of R36 are written, and R35 is not verified.
+So they are not connected in what ships: every sensitive step is refused, and no setting changes that.
+Not built yet: the foreground route, and `look`.
 This document says what to build, what numbers it must reach, how those numbers are measured, and which results would prove the design wrong.
 The reasons are in `design.md` and the evidence in `research.md`.
 
@@ -52,7 +53,7 @@ Both exist because an MCP client wants typed tools and a shell wants a command, 
 | `look` | Text-first visual fallback for one window | reads |
 | `wait` | Block until an expectation holds or a time limit passes, 10 s at most, then what changed. Other clients wait meanwhile | reads |
 | `doctor` | Permission and health report, never prompts | local |
-| `approve` | Asks for the human presence check of R35. Does not exist before that check is verified | local |
+| `approve ID` | Asks for the human presence check of R35 for one waiting step. Always refused before that check is verified | local |
 | `serve`, `stop`, `mcp` | Process roles | local |
 
 ### 3.2 MCP tools
@@ -230,13 +231,19 @@ Neither is evidence of a person.
 - **R34.** A sensitive step is not run.
   Until R35 is verified, the reply is `refused` with a description of exactly what would happen, and no command, setting or flag changes that.
   After that, the reply is `needs_permission` with a one-time id and the same description.
+  A step whose texts are too long to be shown whole on the sheet stays `refused`, because nobody could see what they approve.
 - **R35.** A permission is given only by a human presence check of the operating system: a signature over the step by a Secure Enclave key that needs a biometric match for every use.
   A shell command, a terminal, an ordinary dialog and a password are not accepted.
   The check counts as verified when the list in `design.md`, D12, has been shown on a real machine and the result is committed.
   The key is made in the memory of the engine and never stored, so no file holds a key that could be replaced.
   `bench/presence` is the manual check, and it uses the code of the engine.
-- **R36.** An approval is bound to the step it was issued for: same app, same window, same element, same text.
-  It works once and expires after 5 minutes.
+- **R36.** An approval is bound to the step it was issued for: same client, same app, same window, same element, same text.
+  It is also bound to everything the window showed when the step was asked for, and any step delivered to that app ends it.
+  The first version did not say so, and then an agent could get "press Send" approved and change the amount before it presses.
+  The price is that a window with a clock in it loses its approvals.
+  "Showed" means what a read gives: a change in rows of a long list that are not read goes unnoticed.
+  `approve` delivers nothing: the caller sends the same step again, and the engine checks all of this once more right before the delivery.
+  It works once and expires 5 minutes after the step was asked for, whether the Mac slept or not.
   If the target is gone, changed or ambiguous, the approval is void.
   There is no grant ahead of time.
 - **R36a.** The gate (R31 to R34, R37, R38) ships in the first change that can act on an app, not later.

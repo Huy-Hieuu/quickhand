@@ -441,7 +441,8 @@ The agent wants to fill an amount and send an invoice in a fixture app.
 ```
 
 Two calls, about 700 bytes of replies, and the send stopped at the gate.
-Once the presence check of D12 is verified, the reply is `needs_permission`, and one more call after the person's finger completes it.
+Once the presence check of D12 is verified, the reply is `needs_permission` with an id.
+A person runs `quickhand approve ID` and puts a finger on the sensor, and then the same step sent again completes it.
 
 ## What is deliberately not built
 

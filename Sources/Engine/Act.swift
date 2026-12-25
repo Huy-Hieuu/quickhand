@@ -9,14 +9,17 @@ public enum Delivery: Equatable {
     case unknown
 }
 
-enum Verdict: String { case ok, no_change, failed, unverified, refused, stale }
+enum Verdict: String { case ok, no_change, failed, unverified, needs_permission, refused, stale }
 
 /// Ends a step before anything was delivered.
 private struct Stopped: Error { var verdict: Verdict, reason: String }
 
 private enum Route { case press, select, write(Value), insert(String), keys([Key]), scroll, nothing }
 
-private struct Target<Handle> { var handle: Handle, line: Line, route: Route, window: Handle?, app: App, title: String }
+private struct Target<Handle> { var handle: Handle, line: Line, route: Route, window: Handle?, app: App, title: String
+    /// Why the step is sensitive and what it would do. Set, it may only be delivered with an approval.
+    var risk: (what: String, would: String)?
+}
 
 /// What one call has seen and touched so far.
 private struct Course<Handle: Hashable> {
@@ -74,7 +77,27 @@ extension Session {
             do { try self.log(record) } catch { throw Failure(.refused, "no action without a log: \(error)") }
         }
         do {
-            var target = try check(step, &record)
+            var approved: Claim?
+            /// The only way to a target. A sensitive one passes with an approval for exactly this step, which is used up here, and has to stay the same after that.
+            func gated() throws -> Target<T.Handle> {
+                let target = try check(step, &record)
+                guard let risk = target.risk else { return target }
+                guard let approvals else { throw off(risk.what, risk.would) }
+                if let approved {
+                    guard claim(step, target, content: approved.content) == approved else { throw Stopped(verdict: .stale, reason: "it changed after it was approved, nothing was delivered") }
+                    return target
+                }
+                let content = try target.window.map { Claim.digest(calm(try read($0), step.verb)) } ?? ""
+                let claim = claim(step, target, content: content), answer = approvals.use(claim, client)
+                guard answer.good else {
+                    let id = approvals.ask(claim, risk.would, client)
+                    throw Stopped(verdict: .needs_permission, reason: "id=\(id) class=\(risk.what)\nwould \(risk.would)\n" + (answer.void ? "The approval before this is void, because something changed since.\n" : "")
+                        + "Only a person at this Mac can approve it, with a finger: quickhand approve \(id)\nThen send this step again, within 5 minutes. Any change in the window ends the approval.")
+                }
+                approved = claim
+                return target
+            }
+            var target = try gated()
             if let ref = step.expect?.ref {
                 guard let window = reader.window(of: ref) else { throw Failure(.not_found, "no such ref to expect something of") }
                 _ = try inScope(window)
@@ -94,6 +117,7 @@ extension Session {
             if case .nothing = target.route, step.expect == nil { try log("ok"); return (.ok, "ok, it was so already and nothing was delivered") }
             // Before anything reaches the app, and giving an element the focus is something.
             try log("run")
+            approvals?.void(app.pid)
 
             let front = (is: desktop.isFront(app), top: desktop.top())
             /// Whether the step put the app in front of the person, and what was done about it (R28).
@@ -116,7 +140,7 @@ extension Session {
                 if case .refused(let reason) = moved { throw no(reason) }
                 course.touched.insert(window)
                 if let disrupted = disruption() { throw no(disrupted) }
-                target = try check(step, &record)
+                target = try gated()
                 guard target.line.flags.contains("focused") else { throw no("it did not take the focus") }
                 if step.verb == .type, !tree.cursorToEnd(target.handle) { throw no("the cursor cannot be put behind its text") }
             }
@@ -127,7 +151,7 @@ extension Session {
             if let window = target.window, looks || shown[client]?[window] == nil && !course.windows.contains(where: { $0.handle == window }) {
                 before = try course.fresh[window] ?? read(window)
                 // What is delivered is what was checked last, right before.
-                target = try check(step, &record)
+                target = try gated()
                 if via == .event, target.line.kind != .window, !target.line.flags.contains("focused") { throw Stopped(verdict: .refused, reason: "it lost the focus, nothing was typed") }
             }
             try open { before! }
@@ -216,6 +240,7 @@ extension Session {
             record.label = String(line.label.prefix(Line.limit))
             // A panel inside a window can belong to another process, such as a password manager's.
             if let owner = desktop.owner(of: handle), try policy().denies(owner) { throw Failure(.out_of_scope, "\(quote(owner.name)) is never read or operated") }
+            var risk: (what: String, would: String)?
             if let what = try policy().sensitive(step, line, facts) {
                 let value = step.value.map { what == "secure" ? "a text of \($0.count) characters" : quote($0) } ?? ""
                 let element = "\(line.kind) \(quote(line.label))"
@@ -225,16 +250,31 @@ extension Session {
                 case .key: "send the key \(value) to \(element)"
                 default: "\(step.verb) \(element)"
                 }
-                throw off(what, would, title, app)
+                risk = (what, "\(would) in \(quote(title)) (\(quote(app.name)))")
+                try approvable(risk!, [step.value ?? "", line.label, title, app.name])
             }
             if !facts.enabled && step.verb != .scroll { throw Stopped(verdict: .refused, reason: "it is disabled") }
-            return Target(handle: handle, line: line, route: try route(step, line), window: window, app: app, title: title)
+            return Target(handle: handle, line: line, route: try route(step, line), window: window, app: app, title: title, risk: risk)
         }
     }
 
     /// The refusal of a sensitive step, with what would have happened (R34).
-    private func off(_ what: String, _ would: String, _ title: String, _ app: App) -> Stopped {
-        Stopped(verdict: .refused, reason: "class=\(what)\nwould \(would) in \(quote(title)) (\(quote(app.name))), and sensitive actions are off")
+    private func off(_ what: String, _ would: String) -> Stopped {
+        Stopped(verdict: .refused, reason: "class=\(what)\nwould \(would), and sensitive actions are off")
+    }
+
+    /// Ends a sensitive step that no one could approve: all of them while that is off, and those the sheet could not show whole.
+    private func approvable(_ risk: (what: String, would: String), _ shown: [String]) throws {
+        if approvals == nil { throw off(risk.what, risk.would) }
+        if shown.contains(where: { $0.unicodeScalars.count > Line.limit }) {
+            throw Stopped(verdict: .refused, reason: "class=\(risk.what)\nwould \(risk.would), and that is too long for a person to see it whole before approving")
+        }
+    }
+
+    private func claim(_ step: Step, _ target: Target<T.Handle>, content: String) -> Claim {
+        Claim(verb: step.verb.rawValue, app: target.app.bundle, pid: target.app.pid, window: target.window.flatMap { reader.name(window: $0)?.ref } ?? "", title: target.title,
+              element: step.verb == .menu ? Claim.digest([String(target.app.pid)] + step.path) : step.ref, role: target.line.kind.rawValue, label: target.line.label,
+              path: step.path, via: step.via?.rawValue ?? "", value: Claim.digest(step.value.map { [$0] } ?? []), content: content)
     }
 
     /// A menu item by its path, found in the tree of the menu bar. No menu opens on the screen.
@@ -268,10 +308,14 @@ extension Session {
             if depth == 0 && fitting[0].handle == all[0].handle { throw no("the first menu belongs to the system and not to the app") }
             (at, last) = fitting[0]
         }
-        if let what = try policy().sensitive(menu: step.path, last) { throw off(what, "choose \(step.path.map { quote($0) }.joined(separator: " > "))", title, app) }
+        var risk: (what: String, would: String)?
+        if let what = try policy().sensitive(menu: step.path, last) {
+            risk = (what, "choose \(step.path.map { quote($0) }.joined(separator: " > ")) in \(quote(title)) (\(quote(app.name)))")
+            try approvable(risk!, step.path + [title, app.name])
+        }
         if !last.enabled { throw no("it is disabled") }
         if !entries(at, last.role).isEmpty { throw no("it is a menu and not an item") }
-        return Target(handle: at, line: Line(kind: .menuitem, label: last.title), route: .press, window: window, app: app, title: title)
+        return Target(handle: at, line: Line(kind: .menuitem, label: last.title), route: .press, window: window, app: app, title: title, risk: risk)
     }
 
     private static func keys(_ text: String) -> [Key] { text.map { Key(text: String($0)) } }
