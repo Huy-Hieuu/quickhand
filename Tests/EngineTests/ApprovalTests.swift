@@ -124,3 +124,12 @@ private final class Counter {
     #expect(o.session.approvals == nil)
     #expect(o.ask("approve", "00000000").text == "refused sensitive actions are off, so there is nothing to approve")
 }
+
+/// Also when the step then ends before anything is delivered, which is what clears the rest.
+@Test func anApprovalIsUsedUpByTheFirstUse() throws {
+    let finger = FakePresence(), approvals = Approvals({ finger }, now: { 0 })
+    let claim = Claim(verb: "press", app: "a", pid: 7, window: "e1", title: "t", element: "e5", role: "button", label: "Send", path: [], via: "", value: "", content: "")
+    _ = try approvals.approve(approvals.ask(claim, "press Send", "a"))
+    #expect(approvals.use(claim, "a").good)
+    #expect(!approvals.use(claim, "a").good)
+}
