@@ -6,8 +6,12 @@ A method returns a Reply. `aim` runs untimed before press, type and value, for t
 import json, os, re, socket, subprocess, tempfile, threading, time
 from dataclasses import dataclass
 
-TIMEOUT_S = 30
+limit = 10      # seconds one call may take, set by run.py
 BUILD = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".build")
+
+
+class TooSlow(Exception):
+    def __init__(self): super().__init__(f"too slow: no answer in {limit} s")
 
 
 @dataclass
@@ -26,11 +30,13 @@ def run(argv, env, stdin="", request=None):
         inp.write(stdin.encode())
         inp.seek(0)
         p = subprocess.Popen(argv, stdin=inp, stdout=out, stderr=subprocess.STDOUT, env=env)
-        timer = threading.Timer(TIMEOUT_S, p.kill)
+        slow = threading.Event()
+        timer = threading.Timer(limit, lambda: (slow.set(), p.kill()))
         timer.start()
         _, status, usage = os.wait4(p.pid, 0)
         timer.cancel()
         p.returncode = os.waitstatus_to_exitcode(status)
+        if slow.is_set(): raise TooSlow
         out.seek(0)
         text = out.read().decode(errors="replace")
     sent = request if request is not None else " ".join(argv[1:]) + stdin
@@ -53,7 +59,8 @@ class Mcp:
 
     def rpc(self, method, params):
         self.n += 1
-        timer = threading.Timer(TIMEOUT_S, self.p.kill)
+        slow = threading.Event()
+        timer = threading.Timer(limit, lambda: (slow.set(), self.p.kill()))
         timer.start()
         try:
             self.send({"id": self.n, "method": method, "params": params})
@@ -63,6 +70,7 @@ class Mcp:
                     return reply
         finally:
             timer.cancel()
+        if slow.is_set(): raise TooSlow
         raise RuntimeError("MCP server closed")
 
     def call(self, tool, **arguments):
@@ -75,7 +83,8 @@ class Mcp:
                      failed="error" in reply or bool(result.get("isError")))
 
     def close(self):
-        self.p.stdin.close()
+        try: self.p.stdin.close()
+        except BrokenPipeError: pass
         try:
             self.p.wait(timeout=5)
         except subprocess.TimeoutExpired:
@@ -89,13 +98,15 @@ class Tool:
     version_args = ["--version"]
     persistent = False      # has a process of its own to restart for the cold runs
     env = {}
+    note = None             # what a reader of the results has to know about this run of the tool
 
     def __init__(self, tools_dir, home):
         self.bin = os.path.join(tools_dir, self.binary)
         os.makedirs(home, exist_ok=True)
         self.home = home
         # An empty home per tool, so no setting, cache or account of the person leaks into a run.
-        self.environment = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": home, "TMPDIR": home + "/", "LANG": "en_US.UTF-8", **self.env}
+        # Some tools ask the system for the home directory and ignore HOME, so both are set.
+        self.environment = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": home, "CFFIXED_USER_HOME": home, "TMPDIR": home + "/", "LANG": "en_US.UTF-8", **self.env}
         self.ref = None
 
     def cli(self, *args, stdin=""):
@@ -118,6 +129,8 @@ class AgentDesktopCli(Tool):
     version_args = ["version"]
 
     def read(self): return self.cli("snapshot", "-i", "--compact", "--app", self.app)
+    # -i leaves out static text, and that is what changes here, so this read has to go without it.
+    def change(self): return self.cli("snapshot", "--compact", "--app", self.app)
     def find(self, label): return self.cli("find", "--app", self.app, "--name", label, "--first")
     def aim(self, label): self.ref = first(r"@s\w+:e\d+", self.find(label).text)
     def press(self, label): return self.cli("click", self.ref)
@@ -136,6 +149,7 @@ class AgentDesktopMcp(Tool):
     def stop(self): self.mcp.close()
     def pids(self): return [self.mcp.p.pid]
     def read(self): return self.mcp.call("desktop_snapshot", app=self.app, interactive_only=True, compact=True)
+    def change(self): return self.mcp.call("desktop_snapshot", app=self.app, compact=True)
     def find(self, label): return self.mcp.call("desktop_find", app=self.app, name=label, first=True)
     def aim(self, label): self.ref = first(r"@s\w+:e\d+", self.find(label).text)
     def press(self, label): return self.mcp.call("desktop_click", ref_id=self.ref)
@@ -203,22 +217,30 @@ class CuaDriverDefault(CuaDriverMcp):
 
 
 class Peekaboo(Tool):
-    name, mode, binary, persistent = "peekaboo", "daemon, tree only", "peekaboo/peekaboo-macos-arm64/peekaboo", True
+    name, mode, binary, persistent = "peekaboo", "tree only, no --bridge-socket", "peekaboo/peekaboo-macos-arm64/peekaboo", True
     see = ["--tree", "--no-screenshot"]
 
     def start(self, app, pid):
         super().start(app, pid)
-        self.socket = os.path.join(self.home, "pb.sock")
+        self.socket = self.environment["PEEKABOO_DAEMON_SOCKET"] = os.path.join(self.home, "pb.sock")
         self.daemon = subprocess.Popen([self.bin, "daemon", "run", "--mode", "manual", "--bridge-socket", self.socket],
                                        env=self.environment, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         until(lambda: os.path.exists(self.socket), "peekaboo socket")
+        # A client that finds the daemon wanting reads the tree in its own process instead, and only the log says so.
+        # Asked about this process, which has no window, so the answer is quick and no app is read.
+        host = first(r"Runtime host: (.*)", self.cli("see", "--tree", "--no-screenshot", "--verbose", "--pid", os.getpid()).text, 1)
+        self.note = "answered by " + (host or "an unknown host")
 
     def stop(self):
         self.daemon.terminate()
         self.daemon.wait()
+        # A client that turned this daemon down may have started another one on the same path.
+        subprocess.run(["/usr/bin/pkill", "-f", re.escape(self.socket)])
 
+    # shortcut: CPU and memory of a daemon the client started by itself are not counted.
     def pids(self): return [self.daemon.pid]
-    def do(self, *args): return self.cli(*args, "--pid", self.pid, "--bridge-socket", self.socket)
+    # Not --bridge-socket: with it the client refuses outright when the daemon lacks anything it wants.
+    def do(self, *args): return self.cli(*args, "--pid", self.pid)
     def read(self): return self.do("see", *self.see)
     # The tree cache lives 1.5 s, so a change needs a fresh read to be seen.
     def change(self): return self.do("see", *self.see, "--fresh")
@@ -229,7 +251,7 @@ class Peekaboo(Tool):
 
 
 class PeekabooDefault(Peekaboo):
-    mode, see = "daemon, default with screenshot", []
+    mode, see = "default with screenshot, no --bridge-socket", []
 
 
 class Axcli(Tool):
@@ -329,7 +351,7 @@ class QuickhandSocket(Quickhand):
     def start(self, app, pid):
         super().start(app, pid)
         self.connection = socket.socket(socket.AF_UNIX)
-        self.connection.settimeout(TIMEOUT_S)
+        self.connection.settimeout(limit)
         self.connection.connect(self.directory + "/engine.sock")
         self.replies = self.connection.makefile()
 
@@ -341,7 +363,8 @@ class QuickhandSocket(Quickhand):
     def ask(self, *args):
         args = [str(a) for a in args]
         self.connection.sendall(json.dumps({"client": "bench", "args": args}).encode() + b"\n")
-        reply = json.loads(self.replies.readline())
+        try: reply = json.loads(self.replies.readline())
+        except TimeoutError: raise TooSlow
         return Reply(reply["text"], len(" ".join(args).encode()), failed=not reply["ok"])
 
 

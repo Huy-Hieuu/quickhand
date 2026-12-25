@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """Layer 1 of docs/spec.md section 7.4: every tool, same fixture window, same operations, rounds alternating between tools.
 
-Usage: run.py --tools-dir DIR --name NAME [--tools a,b] [--fixtures form,list] [--reps 200] [--warmup 10] [--cold 20]
+Usage: run.py --name NAME [--read-only] [--tools a,b] [--fixtures form,list] [--reps 200] [--warmup 10] [--cold 20]
+              [--tools-dir DIR] [--limit 10] [--budget 60]
+--read-only runs read, change and find: no typing, no clicks, no screenshots.
+A call that takes longer than --limit seconds is recorded as too slow and that operation is dropped for that tool.
+--budget is the total time one tool may spend on one operation of one fixture. After it the tool keeps the repetitions it has.
 Completion is judged from the fixture's own log for actions, and from the text the fixture is known to show for reads.
 """
-import argparse, ctypes, datetime, json, os, platform, signal, subprocess, sys, tempfile, time
+import argparse, ctypes, datetime, json, os, platform, re, signal, subprocess, sys, tempfile, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import tools
@@ -39,12 +43,12 @@ class Fixture:
         self.offset += len(data)
         return [json.loads(line) for line in data.splitlines()]
 
-    def wait(self, name):
+    def wait(self, name, seconds=10):
         found = []
         def ready():
             found.extend(e for e in self.events() if e["event"] == name)
             return found
-        tools.until(ready, "fixture event " + name)
+        tools.until(ready, "fixture event " + name, seconds)
         return found[-1]
 
     def change(self):
@@ -55,6 +59,11 @@ class Fixture:
         """Back to the start state. Returns the field values as they were before."""
         os.kill(self.pid, signal.SIGUSR2)
         return self.wait("reset")["fields"]
+
+    def settle(self):
+        """After a call was cut off: wait until the fixture has worked through what it was still asked."""
+        os.kill(self.pid, signal.SIGUSR2)
+        self.wait("reset", 60)
 
     def close(self):
         os.kill(self.pid, signal.SIGTERM)
@@ -117,16 +126,23 @@ def measure(tool, fixture, kind, op):
         want = {"read": ["Archive", "Article 1"] if kind == "form" else ["Item 1", "Item 12"],
                 "change": [f"Changes: {fixture.count}"], "find": [label], "value": [TEXT]}[op]
         done = all(w in reply.text for w in want)
-    return {"ms": round(ms, 3), "ok": done and not reply.failed, "bytes_in": reply.bytes_in, "bytes_out": len(reply.text.encode()),
+    ok = done and not reply.failed
+    said = {} if ok else {"said": clean(reply.text)}        # a failure has to explain itself
+    return {"ms": round(ms, 3), "ok": ok, **said, "bytes_in": reply.bytes_in, "bytes_out": len(reply.text.encode()),
             "images": reply.images, "cpu_ms": round(reply.cpu_ms + cpu_after - cpu, 3), "rss_kb": reply.rss_kb + resident,
             "activated": any(e["event"] in ("app_active", "window_key") for e in events)}
+
+
+def clean(text):
+    """The start of a reply, without the paths of this machine."""
+    return re.sub(r"(/private)?/(Users|var/folders|tmp)/\S*", "PATH", text.strip())[:300]
 
 
 def attempt(tool, fixture, kind, op):
     try:
         return measure(tool, fixture, kind, op)
     except Exception as error:      # a tool that breaks is a result, not the end of the run
-        return {"ok": False, "error": f"{type(error).__name__}: {error}"[:200]}
+        return {"ok": False, "too_slow": isinstance(error, tools.TooSlow), "error": clean(f"{type(error).__name__}: {error}")}
 
 
 def percentile(values, p):
@@ -150,6 +166,7 @@ def summary(meta, rows):
             good = [r for r in all_rows if r["ok"]]
             head = f"| {tool} | {len(good)}/{len(all_rows)} | "
             if not good:
+                if any(r.get("too_slow") for r in all_rows): head = f"| {tool} | too slow | "
                 lines.append((float("inf"), head + " | ".join(["n/a"] * 8) + f" | {sum(r.get('activated', False) for r in all_rows)} |"))
                 continue
             mid = lambda key: percentile([r[key] for r in good], 50)
@@ -158,35 +175,74 @@ def summary(meta, rows):
                           f"{mid('images')} | {mid('cpu_ms'):.1f} | {max(r['rss_kb'] for r in good) / 1024:.0f} | "
                           f"{sum(r.get('activated', False) for r in all_rows)} |"))
         out += [line for _, line in sorted(lines)]
-    out += ["", "## Not measured", ""] + [f"- {n}" for n in meta["not_measured"] or ["Nothing was left out."]]
+    out += ["", "## Not measured, and notes", ""] + [f"- {n}" for n in meta["not_measured"] or ["Nothing was left out."]]
     return "\n".join(out) + "\n"
 
 
-def bench(adapters, fixture, kind, args, record, not_measured):
+def refuse(*_): raise PermissionError("this run is read only")
+
+
+def bench(adapters, fixture, kind, args, record, not_measured, ops=OPS):
     live = []
-    for tool in adapters:
+    spent, kept, dropped = {}, {}, set()
+
+    def start(tool):
+        live.append(tool)       # first, so that an interrupted start is stopped as well
         try:
             tool.start(fixture.app, fixture.pid)
-            live.append(tool)
-            missing = [op for op in OPS[kind] if not hasattr(tool, op)]
-            if missing: not_measured.append(f"{tool.name} ({tool.mode}) on {kind}: cannot do {', '.join(missing)} yet")
+            return True
         except Exception as error:
-            not_measured.append(f"{tool.name} ({tool.mode}) on {kind}: did not start, {error}")
+            not_measured.append(f"{tool.name} ({tool.mode}) on {kind}: did not start, {clean(str(error))}")
+            stop(tool)
+            fixture.settle()
+
+    def stop(tool):
+        live.remove(tool)
+        try: tool.stop()
+        except Exception: pass      # it may have died, or never have got as far as having something to stop
+
+    def restart(tool):
+        stop(tool)
+        fixture.settle()
+        return start(tool)
+
     try:
+        for tool in adapters:
+            if not start(tool): continue
+            if tool.note: not_measured.append(f"{tool.name} ({tool.mode}) on {kind}: {clean(tool.note)}")
+            missing = [op for op in ops[kind] if not hasattr(tool, op)]
+            if missing: not_measured.append(f"{tool.name} ({tool.mode}) on {kind}: cannot do {', '.join(missing)} yet")
         for i in range(args.warmup + args.reps):
-            for op in OPS[kind]:
-                for tool in live:
-                    if not hasattr(tool, op): continue      # quickhand cannot act yet
+            for op in ops[kind]:
+                for tool in list(live):
+                    key = (tool, op)
+                    if key in dropped or not hasattr(tool, op): continue      # quickhand cannot act yet
+                    began = time.monotonic()
                     row = attempt(tool, fixture, kind, op)
-                    if i >= args.warmup: record(tool, kind, op, "warm", row)
+                    spent[key] = spent.get(key, 0) + time.monotonic() - began
+                    if i >= args.warmup or row.get("too_slow"):
+                        record(tool, kind, op, "warm", row)
+                        kept[key] = kept.get(key, 0) + 1
+                    if row.get("too_slow"):
+                        dropped.add(key)
+                        not_measured.append(f"{tool.name} ({tool.mode}) on {kind}: {op} is {row['error'].split(': ', 1)[1]}, dropped")
+                        restart(tool)
+                    elif spent[key] > args.budget and i + 1 < args.warmup + args.reps:
+                        dropped.add(key)
+                        if key not in kept: record(tool, kind, op, "warm", row)
+                        not_measured.append(f"{tool.name} ({tool.mode}) on {kind}: {op} used up its {args.budget:g} s after {kept.get(key, 1)} of {args.reps} repetitions")
         for _ in range(args.cold):
-            for tool in live:
-                if not tool.persistent: continue
-                tool.stop()
-                tool.start(fixture.app, fixture.pid)
-                record(tool, kind, "read", "cold", attempt(tool, fixture, kind, "read"))
+            for tool in list(live):
+                if not tool.persistent or (tool, "read") in dropped: continue
+                stop(tool)
+                if not start(tool): continue
+                row = attempt(tool, fixture, kind, "read")
+                record(tool, kind, "read", "cold", row)
+                if row.get("too_slow"):
+                    dropped.add((tool, "read"))
+                    restart(tool)
     finally:
-        for tool in live: tool.stop()
+        for tool in list(live): stop(tool)
 
 
 def preflight():
@@ -196,7 +252,10 @@ def preflight():
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--tools-dir", required=True)
+    parser.add_argument("--tools-dir", default=os.path.join(ROOT, ".build/tools"), help="where bench/get_tools.sh put them")
+    parser.add_argument("--read-only", action="store_true")
+    parser.add_argument("--limit", type=float, default=10)
+    parser.add_argument("--budget", type=float, default=60)
     parser.add_argument("--name", required=True)
     parser.add_argument("--tools", help="comma separated tool names, default all")
     parser.add_argument("--fixtures", default="form,list")
@@ -204,6 +263,12 @@ def main():
     parser.add_argument("--warmup", type=int, default=10)
     parser.add_argument("--cold", type=int, default=20)
     args = parser.parse_args()
+    tools.limit = args.limit
+    ops = {kind: [op for op in names if op in ("read", "change", "find") or not args.read_only] for kind, names in OPS.items()}
+    directory = os.path.join(ROOT, "bench/results", f"{datetime.date.today()}-{args.name}")
+    if os.path.exists(directory): sys.exit(f"{directory} exists, choose another --name")
+    # A plain kill ends the run the way Ctrl-C does: the tools stop and the summary is written.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit("stopped"))
     for build in (["bench/fixtures/build.sh"], ["build.sh"], ["swift", "build", "--package-path", ROOT, "-c", "release", "--product", "oneshot"]):
         if build[0] != "swift": build = [os.path.join(ROOT, build[0])]
         subprocess.run(build, check=True, stdout=subprocess.DEVNULL)
@@ -217,26 +282,34 @@ def main():
         for i, cls in enumerate(tools.ALL):
             if args.tools and cls.name not in args.tools.split(","): continue
             tool = cls(args.tools_dir, os.path.join(tmp, f"home{i}"))
+            if args.read_only: tool.press = tool.type = refuse
             if not os.path.exists(tool.bin): not_measured.append(f"{cls.name} ({cls.mode}): not installed")
+            elif "with screenshot" in cls.mode and args.read_only:
+                not_measured.append(f"{cls.name} ({cls.mode}): takes screenshots, and this run is read only")
             elif "with screenshot" in cls.mode and not state["screen_recording"]:
                 not_measured.append(f"{cls.name} ({cls.mode}): no Screen Recording grant")
             else: adapters.append(tool)
         meta = {"name": args.name, "machine": subprocess.check_output(["sysctl", "-n", "machdep.cpu.brand_string"], text=True).strip(),
-                "macos": platform.mac_ver()[0], "reps": args.reps, "warmup": args.warmup, "cold": args.cold, "preflight": state,
+                "macos": platform.mac_ver()[0], "reps": args.reps, "warmup": args.warmup, "cold": args.cold, "read_only": args.read_only, "limit_s": args.limit, "budget_s": args.budget, "preflight": state,
                 "tools": [{"tool": t.name, "mode": t.mode, "version": t.version()} for t in adapters], "not_measured": not_measured}
-        directory = os.path.join(ROOT, "bench/results", f"{datetime.date.today()}-{args.name}")
         os.makedirs(directory)
+        def save():
+            with open(os.path.join(directory, "meta.json"), "w") as f: json.dump(meta, f, indent=1)
+        save()
         rows = []
         with open(os.path.join(directory, "ops.jsonl"), "w") as log:
             def record(tool, kind, op, phase, row):
                 rows.append({"tool": tool.name, "mode": tool.mode, "fixture": kind, "op": op, "phase": phase, **row})
                 log.write(json.dumps(rows[-1]) + "\n")
-            for kind in args.fixtures.split(","):
-                fixture = Fixture(kind, tmp)
-                try: bench(adapters, fixture, kind, args, record, not_measured)
-                finally: fixture.close()
-        with open(os.path.join(directory, "meta.json"), "w") as f: json.dump(meta, f, indent=1)
-        with open(os.path.join(directory, "summary.md"), "w") as f: f.write(summary(meta, rows))
+                log.flush()     # a killed run keeps every row it had
+            try:
+                for kind in args.fixtures.split(","):
+                    fixture = Fixture(kind, tmp)
+                    try: bench(adapters, fixture, kind, args, record, not_measured, ops)
+                    finally: fixture.close()
+            finally:
+                save()
+                with open(os.path.join(directory, "summary.md"), "w") as f: f.write(summary(meta, rows))
     print(directory)
 
 

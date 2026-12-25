@@ -8,7 +8,7 @@ final class FakeTree: Tree {
         var facts: Facts, value: Value?, children: [Int], total: Int?
         init(_ facts: Facts, _ value: Value?, _ children: [Int]) { self.facts = facts; self.value = value; self.children = children }
     }
-    var nodes: [Int: Node] = [:], next = 0, calls = 0, secureReads = 0, silent = false
+    var nodes: [Int: Node] = [:], next = 0, calls = 0, secureReads = 0, silent = false, timeouts = 0, slowValues = false
 
     func add(_ role: String, _ title: String = "", value: Value? = nil, id: String = "", subrole: String = "", frame: CGRect? = nil, _ children: [Int] = []) -> Int {
         var facts = Facts(role: role)
@@ -26,6 +26,7 @@ final class FakeTree: Tree {
     func value(_ h: Int) -> Value? {
         calls += 1
         if nodes[h]?.facts.subrole == "AXSecureTextField" { secureReads += 1 }
+        if slowValues { timeouts += 1; return nil }
         return nodes[h]?.value
     }
     func children(_ h: Int, role: String) -> (shown: [Int], total: Int) {
@@ -106,6 +107,14 @@ func stable(_ s: String) -> String { s.replacing(#/, \d+ ms\)/#, with: ")") }
     #expect(block(r.read(window: w, budget: Budget(seconds: 0))).contains("stopped early: time budget"))
     t.silent = true
     #expect(r.read(window: w).stopped == "the app did not answer")
+}
+
+@Test func aMissedValueIsReported() {
+    let i = Invoice()
+    i.t.slowValues = true
+    let reading = Reader(i.t).read(window: i.window)
+    #expect(reading.lines.count == 6)
+    #expect(block(reading).contains("stopped early: the app did not answer"))
 }
 
 @Test func refSurvivesAValueChange() {
