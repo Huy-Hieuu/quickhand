@@ -241,15 +241,20 @@ A JSON flag stays available on the CLI for programs, not for models.
    Never chosen by the engine.
    Only when the caller passed an explicit allowance for this call, and then reported as a disruption.
 
-The engine starts at the lowest rung that can do the step and moves up only when verification says the step had no effect.
+The engine picks one rung before it acts: the lowest one the element supports, or the one the caller named.
+It delivers a step once.
+It goes to rung 2 by itself only when rung 1 was refused before anything was delivered, for example because the element has no such action or the attribute cannot be written.
+A timeout, a partial write or a failed expectation is not such a refusal: the effect is unknown, so the engine stops and reports it.
 The reply names the rung used.
 
 Rules that come straight from the traps and from the code read.
 
 - **Text entry.** Write the selected text first, which inserts at the cursor in one call.
   Read the value back.
-  If the caller gave an expectation about another element, such as a Send button becoming enabled, and it does not hold, repeat the entry as key events to the process.
+  If the caller expected a Send button to become enabled and it did not, the step is `failed` and the engine does not type again.
+  The text may already be in the field, or in a place the app reads later, and a second entry could double it.
   This is the first trap: a value write alone did not enable Send.
+  The way through it is the caller's: look at the diff, then send a new step that clears the field and asks for key events.
 - **Focus inside an app.** Writing the focused attribute is not a safe default, because in the second trap it raised the app.
   The engine records the front app and key window before every step and compares after.
   If a step changed them, the engine puts the previous app back at once, reports the disruption, and for the rest of its life does not use that route for that app without the foreground allowance.
@@ -259,24 +264,28 @@ Rules that come straight from the traps and from the code read.
   Menu items are therefore pressed through the menu bar tree with accessibility actions, without opening the menu on screen, wherever the app allows it.
 - **Public calls only at first.** cua-driver and Peekaboo use a private SkyLight call because some Chromium and Catalyst targets ignore events from the public one.
   That is a real limitation.
-  The engine starts without private calls and lets the benchmark decide.
+  The engine uses supported public calls only.
+  What they cannot do in the background is listed as unsupported in `spec.md`, section 3.8, and is refused or reported, not worked around.
 
-**Would reverse "public only".** Falsifier X4: background completion under 90 percent on the Electron or browser fixtures with public calls.
-Then a private rung is added behind a flag, loaded at run time, with the public call as fallback.
+**Would reverse "public only".** Nothing automatic.
+Falsifier X4 measures how much the limit costs, and the owner decides with the numbers.
 
 ### D10. Verification is part of every action
 
 **Chosen.** Each step ends in one of four verdicts.
 
 - `ok`: the expectation held, or for a step without one, the natural effect was seen (the value reads back, the checkbox flipped, a window opened).
-- `no_effect`: the tree was readable and nothing changed.
-  The engine has already tried the next background rung.
+- `no_change`: the tree was readable and no change was seen.
+  That is not proof that nothing happened: the effect can be late, off screen or outside the window.
 - `failed`: the expectation was checked and did not hold.
+  The step may still have had a partial or another effect.
 - `unverified`: the engine could not observe the effect, for example in a window with no tree.
 
 An expectation is a small predicate the caller attaches to a step: an element exists or is gone, a value equals or contains a text, an element is enabled, a window with a title appeared.
 The engine evaluates it after settle.
 It never treats text on screen as a verdict.
+After any verdict but `ok` the engine does nothing more on its own: no retry, no other rung, no other target.
+The caller reads the diff and decides.
 
 **Why.** A bare "ok" from an action that did nothing is the main source of wasted model turns.
 Three of the projects read have arrived at the same idea in different words.
@@ -306,34 +315,64 @@ The default plan is a self-signed code signing certificate created once in the l
 A Developer ID, if one is available, is the better answer and needs no design change.
 Whether posting events needs a separate grant from Accessibility on the current macOS is also to be confirmed there with `CGPreflightPostEventAccess`.
 
-### D12. The safety boundary is enforced in the engine
+### D12. The safety boundary is enforced in the engine, and it has a stated limit
 
-**Chosen.** Four rules, all in the policy gate, none left to the agent's good sense.
+**The threat model.** The engine guards against an agent that is mistaken, or that follows an instruction planted in a window, and that acts through the engine.
+It does not guard against hostile code that already runs as the same user.
+Such code can drive apps without the engine, and on macOS one user id is one trust domain.
+
+Two things follow, and both correct the first version of this decision.
+
+- **A command is not a person.**
+  Any shell caller with the same user id can run `quickhand approve`.
+  An agent with a shell is such a caller, and checking for a terminal does not help, because a terminal can be made.
+- **An ordinary dialog is not a person.**
+  Anything with the Accessibility permission can press its buttons, and the agent has that power through this engine or through another tool.
+
+So neither may count as human approval.
+
+**Chosen.** Five rules, all in the policy gate, none left to the agent's good sense.
 
 1. **Reading is free, inside the scope.**
    A session names the apps it may touch.
-   A built-in deny list covers password managers, keychain access and the privacy panes of system settings, and it can only be shortened by the person at the machine.
-2. **Sensitive actions need a permission step.**
+   A built-in deny list covers password managers, keychain access and the privacy panes of system settings.
+2. **Labels are not authorization.**
+   A label is text from the other app.
+   A match with the verb list, or a missing label, makes a step sensitive.
+   No label ever makes a step allowed that another rule stops.
+3. **Sensitive actions are off until human presence is proven by the system.**
    An action is sensitive when it would send, submit, post, delete, pay, buy, or type into a secure field.
-   The gate decides this from facts it can check: the secure field subrole, a list of verbs matched against the label and identifier of the target, destructive menu items, and Return or Enter in a text input, which is how chat apps send.
-   A sensitive step is not run.
-   The reply is `needs_permission` with a one-time id and a plain description: app, window, element, and the text that would be sent.
-3. **The agent cannot approve itself.**
-   Approval comes through a different channel than the request: `quickhand approve <id>` typed at a terminal, a native dialog, or a grant made ahead of time by the person, limited to an app, a class of action and a duration.
-   The MCP front has no approve tool.
-   An approval is bound to the exact step and expires.
-4. **Screen text is data.**
+   Until the check below is built and verified, every such step is `refused` and there is no command, setting or flag that turns it on.
+4. **An approval is a signature over the exact step.**
+   It names app, window, element and text, works once and expires.
+   A target that is ambiguous, gone or rebuilt since the approval ends it.
+5. **Screen text is data.**
    The engine never executes, follows or parses for meaning anything it reads from a window.
    It quotes it (D8).
-   No approval id, grant or policy is ever read from screen content.
+   No approval, grant or policy is ever read from screen content.
    Values of secure fields are never read or printed.
 
-**Cost.** The verb list will have false positives, which cost an approval, and false negatives, which are the real risk.
+**The human presence check.** The candidates, and what is known about each on the development machine (Touch ID, macOS 26.4.1, from `bench/trial/presence_check.swift`).
+
+| Candidate | What it would prove | State |
+|---|---|---|
+| Secure Enclave key (`SecureEnclave.P256.Signing`) with `SecAccessControl` flags `privateKeyUsage` and `biometryCurrentSet`, signing the step | A finger enrolled when the key was made was on the sensor for this signature | First choice. Verified: an unsigned command line program can make the key, and signing with `interactionNotAllowed` set is refused (`LAError` -1004). Not verified: a real approval, a refused finger, and what the sheet shows |
+| `LAContext.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics)` | The same, but the answer is a boolean inside the process and is bound to nothing | Verified: the policy is available. Not enough alone |
+| `LAContext.evaluatePolicy(.deviceOwnerAuthentication)` and Authorization Services | Someone knew the password. Software that knows it could type it | Not accepted |
+| `quickhand approve` in a shell, an ordinary dialog, a notification button | Nothing about a person | Not accepted |
+
+Before the first sensitive step may run, all of these have to be shown on a real machine and written down: a finger approves, no finger refuses, accessibility actions and posted events cannot complete the sheet, the sheet names the exact step, and a signature for one step is refused for another.
+A Mac without a biometric sensor keeps sensitive actions off.
+
+**The limit of the proof.** Same-user code could replace the engine or the public key it trusts.
+The check proves a person to the engine, not to a machine that is already lost.
+
+**Cost.** Sending and submitting do not work at first, and the benchmark tasks that need them are reported as not supported.
+The verb list will have false positives, which cost a refusal, and false negatives, which are the real risk: a button that sends and is called "Go" is not recognised.
 It is a guard rail, not a proof, and the documentation must say so.
-The scope and the deny list are the stronger half.
 
 **Why in the engine.** A rule in a prompt is a request.
-A rule in the gate is a boundary, and the boundary is what the goal asks for.
+A rule in the gate is a boundary for everything that goes through the engine.
 
 ### D13. The visual fallback is text first
 
@@ -362,12 +401,12 @@ The agent wants to fill an amount and send an invoice in a fixture app.
 <- step 1 ok via=ax
    ~ e5 field "Amount" ="12.50"
    ~ e8 button "Send"
-   step 2 needs_permission id=p7 class=send
-   would press button "Send" in "Invoice 0042" (Fixture)
+   step 2 refused class=send
+   would press button "Send" in "Invoice 0042" (Fixture), and sensitive actions are off
 ```
 
 Two calls, about 700 bytes of replies, and the send stopped at the gate.
-After the person approves `p7`, one more call completes it and returns the new window as a diff.
+Once the presence check of D12 is verified, the reply is `needs_permission`, and one more call after the person's finger completes it.
 
 ## What is deliberately not built
 
@@ -378,7 +417,7 @@ Leaving it out is a decision, not an oversight.
 |---|---|
 | A cursor overlay or visible agent pointer | Costs code and attention, adds nothing for the agent |
 | A built-in model, agent loop or planner | The engine is a tool, the agent is the caller |
-| A menu bar app | `doctor`, `approve` and a dialog cover the human side |
+| A menu bar app | `doctor` and the system's own presence sheet cover the human side |
 | Recording, replay, traces as a product feature | A debug log is enough until a need is shown |
 | Telemetry and self-update | Nothing leaves the machine, and updates are a package manager's job |
 | Windows and Linux | The goal names one machine |
@@ -396,17 +435,18 @@ Each stage ends with a benchmark run committed to the repository.
 1. **Read.** Engine process, socket, CLI, bounded walk, line format, refs, diff after a full walk.
    Fixture apps.
    First comparison of reads against the other tools.
-2. **Act.** Rungs 1 and 2, settle by observer, verification, several steps per call, disruption checks.
+2. **Act.** The gate first: scope, deny list, sensitive steps refused, the log.
+   In the same change or after it: rungs 1 and 2, settle by observer, verification, several steps per call, disruption checks.
    The two traps as tests.
-3. **Gate.** Scope, sensitive classes, approvals, MCP front, signed bundle and `doctor`.
-4. **Decide.** With the numbers in hand, build or drop: dirty-subtree reads (X2), a private input rung (X4), the visual fallback (X6).
+3. **Presence.** The human presence check of D12, then approvals, MCP front, signed bundle and `doctor`.
+4. **Decide.** With the numbers in hand, build or drop: dirty-subtree reads (X2) and the visual fallback (X6), and put the cost of public calls only (X4) to the owner.
 
 ## Risks
 
 - **Notification quality in Chromium based apps.**
   Handled by keeping stage 1 correct without it and guarding stage 2.
 - **Background input on apps that ignore public events.**
-  Handled by measuring first and keeping a flagged private rung as the known answer.
+  Handled by naming the unsupported cases and measuring what they cost.
 - **Handles that outlive their element.**
   Handled by the check on every use and by dropping all handles of a window when it closes.
 - **The verb list giving false comfort.**
