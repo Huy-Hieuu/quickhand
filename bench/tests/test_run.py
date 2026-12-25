@@ -109,7 +109,7 @@ class Harness(unittest.TestCase):
         self.assertIn("| fake (honest) | 2/2 | ", text)
         self.assertIn("did not start", text)
         widths = {line.count("|") for line in text.splitlines() if line.startswith("|")}
-        self.assertEqual(widths, {12})
+        self.assertEqual(widths, {13})
 
     def test_missing_operations_are_named_and_not_failures(self):
         tool, rows, skipped = FakeTool(FakeFixture()), [], []
@@ -221,6 +221,14 @@ run.main()
                 self.assertEqual({r["op"] for r in rows}, {"read", "change", "find"})
                 self.assertEqual({r["mode"] for r in rows}, {"honest"})
                 self.assertTrue(3 < len(rows) < 50, len(rows))
+
+    def test_the_parts_of_a_call_add_up(self):
+        times = {"total": 40, "app": 30, "trips": 100, "system": 4, "text": 1, "settle": 0}
+        rows = [{"fixture": "form", "op": "read", "phase": "warm", "ok": True, "ms": ms, "app_cpu_ms": 20, "times": times} for ms in [42] * 6 + [900]]
+        self.assertEqual(run.where_the_time_goes(rows)[-1], "| form, read | 42.0 | 100 | 0.300 | 30.0 | 20.0 | 4.0 | 5.0 | 1.0 | 0.0 | 2.0 |")
+        self.assertEqual(run.where_the_time_goes([{**rows[0], "times": None}]), [])
+        table = run.floor_table({"form": {"elements": 85, "ms": {"trip": [3, 1, 2], "once": [5]}}, "list": {"error": "no window"}})
+        self.assertEqual(table[-3:], ["| form | 85 | trip | 2.0 | 1.0 |", "| form | 85 | once | 5.0 | 5.0 |", "| list | n/a | no window | n/a | n/a |"])
 
     def test_percentile(self):
         self.assertEqual([run.percentile(range(1, 101), p) for p in (0, 50, 95, 100)], [1, 51, 95, 100])

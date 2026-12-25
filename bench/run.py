@@ -205,11 +205,13 @@ def measure(tool, fixture, kind, op):
     fixture.events()
     pids = tool.pids()
     cpu, _ = usage(pids)
+    app_cpu, _ = usage([fixture.pid])
     args = {"press": (label,), "find": (query,), "value": (label,), "type": (label, TEXT)}.get(op, ())
     start = time.perf_counter_ns()
     reply = getattr(tool, op)(*args)
     ms = (time.perf_counter_ns() - start) / 1e6
     cpu_after, resident = usage(pids)
+    app_cpu_after, _ = usage([fixture.pid])
     # An action's event can reach the log just after the reply.
     if op == "press": time.sleep(0.05)
     events = fixture.events()
@@ -223,6 +225,7 @@ def measure(tool, fixture, kind, op):
     said = {} if ok else {"said": clean(reply.text)}        # a failure has to explain itself
     return {"ms": round(ms, 3), "ok": ok, **said, "bytes_in": reply.bytes_in, "bytes_out": len(reply.text.encode()),
             "images": reply.images, "cpu_ms": round(reply.cpu_ms + cpu_after - cpu, 3), "rss_kb": reply.rss_kb + resident,
+            "app_cpu_ms": round(app_cpu_after - app_cpu, 3), **({"times": {k: round(v, 3) for k, v in reply.times.items()}} if reply.times else {}),
             "activated": any(e["event"] in ("app_active", "window_key") for e in events)}
 
 
@@ -247,30 +250,71 @@ def summary(meta, rows):
     out = ["# " + meta["name"], "", f"{meta['machine']}, macOS {meta['macos']}, {meta['reps']} warm and {meta['cold']} cold repetitions.",
            f"Load average {meta['load_start']:.1f} at the start and {meta['load_end']:.1f} at the end, on {os.cpu_count()} cores.",
            "Raw data: `ops.jsonl`, one line per repetition.", "Times cover completed repetitions only, and `done` shows how many those are.",
+           "App CPU is what the fixture itself had to compute to answer.",
            "Memory is the peak of a one-shot process, plus the resident size of a daemon right after the call."]
     groups = {}
     for r in rows:
         groups.setdefault((r["fixture"], r["op"], r["phase"]), {}).setdefault(f"{r['tool']} ({r['mode']})", []).append(r)
     for (fixture, op, phase), by_tool in groups.items():
         out += ["", f"## {fixture}, {op}, {phase}", "",
-                "| Tool | done | p50 ms | p95 ms | min ms | bytes out | bytes in | images | CPU ms | memory MB | came to front |",
-                "|---|---|---|---|---|---|---|---|---|---|---|"]
+                "| Tool | done | p50 ms | p95 ms | min ms | bytes out | bytes in | images | CPU ms | app CPU ms | memory MB | came to front |",
+                "|---|---|---|---|---|---|---|---|---|---|---|---|"]
         lines = []
         for tool, all_rows in by_tool.items():
             good = [r for r in all_rows if r["ok"]]
             head = f"| {tool} | {len(good)}/{len(all_rows)} | "
             if not good:
                 if any(r.get("too_slow") for r in all_rows): head = f"| {tool} | too slow | "
-                lines.append((float("inf"), head + " | ".join(["n/a"] * 8) + f" | {sum(r.get('activated', False) for r in all_rows)} |"))
+                lines.append((float("inf"), head + " | ".join(["n/a"] * 9) + f" | {sum(r.get('activated', False) for r in all_rows)} |"))
                 continue
             mid = lambda key: percentile([r[key] for r in good], 50)
             ms = [r["ms"] for r in good]
             lines.append((mid("ms"), head + f"{mid('ms'):.1f} | {percentile(ms, 95):.1f} | {min(ms):.1f} | {mid('bytes_out')} | {mid('bytes_in')} | "
-                          f"{mid('images')} | {mid('cpu_ms'):.1f} | {max(r['rss_kb'] for r in good) / 1024:.0f} | "
+                          f"{mid('images')} | {mid('cpu_ms'):.1f} | {mid('app_cpu_ms'):.1f} | {max(r['rss_kb'] for r in good) / 1024:.0f} | "
                           f"{sum(r.get('activated', False) for r in all_rows)} |"))
         out += [line for _, line in sorted(lines)]
+    out += where_the_time_goes(rows) + floor_table(meta.get("floor", {}))
     out += ["", "## Not measured, and notes", ""] + [f"- {n}" for n in meta["not_measured"] or ["Nothing was left out."]]
     return "\n".join(out) + "\n"
+
+
+def where_the_time_goes(rows):
+    """The parts of a call to the engine. Averages over the middle half of the repetitions, so that the parts add up and an outlier does not count."""
+    groups = {}
+    for r in rows:
+        if r["ok"] and r.get("times") and r["phase"] == "warm": groups.setdefault((r["fixture"], r["op"]), []).append(r)
+    if not groups: return []
+    out = ["", "## Where the time of quickhand goes (kept connection)", "",
+           "`app` is the wait for the app's answers, and `app CPU` the part of it in which the app computed.",
+           "`system` is the window list, the permission and the lock, `own` our walk and refs, `text` the lines and the diff, `wire` the socket, JSON and the queue.", "",
+           "| fixture, op | wall ms | round trips | ms per trip | app | app CPU | system | own | text | settle | wire |", "|---|---|---|---|---|---|---|---|---|---|---|"]
+    for (fixture, op), some in groups.items():
+        some.sort(key=lambda r: r["ms"])
+        middle = some[len(some) // 4:len(some) - len(some) // 4]
+        mean = lambda value: sum(map(value, middle)) / len(middle)
+        t = {k: mean(lambda r: r["times"][k]) for k in ("total", "app", "trips", "system", "text", "settle")}
+        wall = mean(lambda r: r["ms"])
+        own = t["total"] - t["app"] - t["system"] - t["text"] - t["settle"]
+        out.append(f"| {fixture}, {op} | {wall:.1f} | {t['trips']:.0f} | {t['app'] / max(1, t['trips']):.3f} | {t['app']:.1f} | {mean(lambda r: r['app_cpu_ms']):.1f} | "
+                   f"{t['system']:.1f} | {own:.1f} | {t['text']:.1f} | {t['settle']:.1f} | {wall - t['total']:.1f} |")
+    return out
+
+
+def floor_table(floors):
+    """What a read of the same window costs at the least, from bench/floor."""
+    if not floors: return []
+    out = ["", "## The floor of a read", "", "The elements our reader visits, asked for in four ways that take turns, see `docs/speed.md`.", "",
+           "| fixture | elements | way | p50 ms | min ms |", "|---|---|---|---|---|"]
+    for fixture, floor in floors.items():
+        if "error" in floor: out.append(f"| {fixture} | n/a | {floor['error']} | n/a | n/a |")
+        for way in ("trip", "once", "parallel", "reader"):
+            if way in floor.get("ms", {}): out.append(f"| {fixture} | {floor['elements']} | {way} | {percentile(floor['ms'][way], 50):.1f} | {min(floor['ms'][way]):.1f} |")
+    return out
+
+
+def measure_floor(fixture):
+    done = subprocess.run([os.path.join(ROOT, ".build/release/floor"), str(fixture.pid)], capture_output=True, text=True, timeout=60)
+    return json.loads(done.stdout) if done.returncode == 0 else {"error": clean(done.stderr)}
 
 
 def refuse(*_): raise PermissionError("this run is read only")
@@ -375,7 +419,7 @@ def main():
     if os.path.exists(directory): sys.exit(f"{directory} exists, choose another --name")
     # A plain kill ends the run the way Ctrl-C does: the tools stop and the summary is written.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit("stopped"))
-    for build in (["bench/fixtures/build.sh"], *([BUILDS[k]] for k in args.fixtures.split(",") if k in BUILDS), ["build.sh"], ["swift", "build", "--package-path", ROOT, "-c", "release", "--product", "oneshot"]):
+    for build in (["bench/fixtures/build.sh"], *([BUILDS[k]] for k in args.fixtures.split(",") if k in BUILDS), ["build.sh"], *(["swift", "build", "--package-path", ROOT, "-c", "release", "--product", p] for p in ("oneshot", "floor"))):
         if build[0] != "swift": build = [os.path.join(ROOT, build[0])]
         subprocess.run(build, check=True, stdout=subprocess.DEVNULL)
     state = preflight()
@@ -413,7 +457,11 @@ def main():
             try:
                 for kind in args.fixtures.split(","):
                     fixture = open_fixture(kind, tmp)
-                    try: bench(adapters, fixture, kind, args, record, not_measured, ops)
+                    try:
+                        bench(adapters, fixture, kind, args, record, not_measured, ops)
+                        if any(t.name == "quickhand" for t in adapters):
+                            unlocked()
+                            meta.setdefault("floor", {})[kind] = measure_floor(fixture)
                     finally: fixture.close()
             finally:
                 meta["load_end"] = os.getloadavg()[0]

@@ -22,6 +22,7 @@ class Reply:
     cpu_ms: float = 0      # one-shot processes only, daemons are sampled by the runner
     rss_kb: int = 0
     failed: bool = False
+    times: dict = None      # where the engine's time went, quickhand over a kept connection only
 
 
 def run(argv, env, stdin="", request=None):
@@ -367,10 +368,10 @@ class QuickhandSocket(Quickhand):
 
     def ask(self, *args):
         args = [str(a) for a in args]
-        self.connection.sendall(json.dumps({"client": "bench", "args": args}).encode() + b"\n")
+        self.connection.sendall(json.dumps({"client": "bench", "args": args, "times": True}).encode() + b"\n")
         try: reply = json.loads(self.replies.readline())
         except TimeoutError: raise TooSlow
-        return Reply(reply["text"], len(" ".join(args).encode()), failed=not reply["ok"])
+        return Reply(reply["text"], len(" ".join(args).encode()), failed=not reply["ok"], times=reply.get("times"))
 
 
 class QuickhandOneshot(Quickhand):

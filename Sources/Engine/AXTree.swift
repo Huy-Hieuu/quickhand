@@ -3,6 +3,7 @@ import ApplicationServices
 /// The live tree. This file only reads, everything that changes an app is in AXHands.swift.
 public final class AXTree: Tree {
     public private(set) var timeouts = 0
+    public let meter = Meter()
 
     private static let first = [
         kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXIdentifierAttribute, kAXEnabledAttribute,
@@ -19,7 +20,7 @@ public final class AXTree: Tree {
 
     public func look(_ handle: AXUIElement) -> Look {
         var raw: CFArray?
-        switch AXUIElementCopyMultipleAttributeValues(handle, Self.first, AXCopyMultipleAttributeOptions(), &raw) {
+        switch meter.trip({ AXUIElementCopyMultipleAttributeValues(handle, Self.first, AXCopyMultipleAttributeOptions(), &raw) }) {
         case .success: break
         case .cannotComplete: timeouts += 1; return .noAnswer
         default: return .dead
@@ -72,20 +73,20 @@ public final class AXTree: Tree {
             return (shown, max(shown.count, count(handle, all)))
         }
         var some: CFArray?
-        guard answered(AXUIElementCopyAttributeValues(handle, kAXChildrenAttribute as CFString, 0, Self.most, &some)),
+        guard answered(meter.trip { AXUIElementCopyAttributeValues(handle, kAXChildrenAttribute as CFString, 0, Self.most, &some) }),
               let shown = some as? [AXUIElement] else { return ([], 0) }
         return (shown, shown.count < Self.most ? shown.count : max(shown.count, count(handle, kAXChildrenAttribute)))
     }
 
     private func count(_ handle: AXUIElement, _ name: String) -> Int {
         var n: CFIndex = 0
-        _ = answered(AXUIElementGetAttributeValueCount(handle, name as CFString, &n))
+        _ = answered(meter.trip { AXUIElementGetAttributeValueCount(handle, name as CFString, &n) })
         return n
     }
 
     func attribute(_ handle: AXUIElement, _ name: String) -> AnyObject? {
         var value: AnyObject?
-        return answered(AXUIElementCopyAttributeValue(handle, name as CFString, &value)) ? value : nil
+        return answered(meter.trip { AXUIElementCopyAttributeValue(handle, name as CFString, &value) }) ? value : nil
     }
 
     private func answered(_ error: AXError) -> Bool {

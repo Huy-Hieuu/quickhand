@@ -67,6 +67,16 @@ class Engine(unittest.TestCase):
         self.engines[0].wait(5)
         self.assertFalse(os.path.exists(self.dir + "/engine.sock"))
 
+    def test_times_come_only_when_asked_for(self):
+        self.serve()
+        s = self.connect()
+        self.assertNotIn("times", self.ask(s, "apps"))
+        s.sendall(b'{"client":"t","args":["apps"],"times":true}\n')
+        times = json.loads(s.makefile().readline())["times"]
+        self.assertGreater(times["system"], 0)      # the window list
+        self.assertEqual(times["trips"], 0)         # no app was asked
+        self.assertGreaterEqual(times["total"], times["system"])
+
     def test_modes_and_one_engine(self):
         self.serve()
         self.assertEqual(os.stat(self.dir + "/engine.sock").st_mode & 0o077, 0)

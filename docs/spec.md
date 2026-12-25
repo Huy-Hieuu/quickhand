@@ -267,6 +267,8 @@ Targets are for the fixtures of section 7 on the reference machine class (Apple 
 | T8 | Added time of the CLI client over an MCP call | 10 ms | 20 ms |
 
 - **R42.** T1 to T6 are each at least 3 times faster at p50 than the best other, or the claim "faster" is dropped for that operation in the README.
+  For T1, T3 and T4 the factor of 3 is out of reach while every read asks about every element, because the best others already make one call per element (`speed.md`).
+  It stays as the goal for reads that ask only for what changed, and until those exist the README states the measured factor and no more.
 
 T1 and T3 look generous next to the earlier hint of 61 ms for 76 elements with an unoptimized reader.
 They are set for stage 1, where every read is a bounded full walk.
@@ -376,7 +378,9 @@ Two costs remain in our first read, and both are left as they are:
 - The first call to an app sets up a connection to that app.
   Warming the engine on itself or on the system-wide element does not shorten it, and the engine does not call apps nobody asked about.
 
-Recorded per repetition: wall time, bytes out, bytes in, CPU time of the tool's processes, memory (the peak of a one-shot process, the resident size of a daemon after the call), and whether the fixture came to the front.
+Recorded per repetition: wall time, bytes out, bytes in, CPU time of the tool's processes, memory (the peak of a one-shot process, the resident size of a daemon after the call), whether the fixture came to the front, and the CPU time the fixture spent on answering.
+For quickhand over a kept connection also where the time went: the app's answers and their number, the system, our own work, the reply text, settle, and the wire.
+After each fixture `bench/floor` measures the least a read of that window can cost.
 The find asks for a part of a label and counts only when the reply holds the whole label.
 Some tools repeat the query when they found nothing, and with the whole label as the query those replies were once counted as found.
 The tool that goes first changes with every repetition, because a stall of the fixture hits whoever comes first.
@@ -435,6 +439,7 @@ bench/
   run.py               one entry point, one results directory per run
   get_tools.sh         the compared tools at pinned versions
   tools.py             one adapter per tool and mode for layer 1
+  floor/               the least a read of a window can cost
   tests/               checks of the fixtures and the harness, no permission needed
   results/<date>-<name>/
     meta.json          machine class, system version, tool versions, modes, what was not measured
