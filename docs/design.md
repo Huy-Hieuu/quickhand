@@ -392,9 +392,14 @@ So neither may count as human approval.
 | `quickhand approve` in a shell, an ordinary dialog, a notification button | Nothing about a person | Not accepted |
 
 Before the first sensitive step may run, all of these have to be shown on a real machine and written down: a finger approves, no finger refuses, accessibility actions and posted events cannot complete the sheet, the sheet names the exact step, and a signature for one step is refused for another.
+Added to that list: a match does not carry over to the next signature, and a finger that is not enrolled is refused.
+`swift run -c release presence RESULT.json` asks a person through all of it and writes the result.
+A line that could not be tried counts as not shown.
 A Mac without a biometric sensor keeps sensitive actions off.
+The key cannot be made while the screen is locked (error -25308), so the engine makes it when an approval is asked for and not when it starts.
 
-**The limit of the proof.** Same-user code could replace the engine or the public key it trusts.
+**The limit of the proof.** Same-user code could replace the engine.
+The key pair exists only in the memory of the running engine, so there is no stored public key to replace.
 The check proves a person to the engine, not to a machine that is already lost.
 
 **Cost.** Sending and submitting do not work at first, and the benchmark tasks that need them are reported as not supported.

@@ -9,6 +9,8 @@ trap 'rm -f "$out" "$out".*' EXIT
 # and then swift test succeeds without running a single test.
 swift test --package-path "$root" -Xswiftc -F"$dev/Frameworks" -Xlinker -F"$dev/Frameworks" \
   -Xlinker -rpath -Xlinker "$dev/Frameworks" -Xlinker -rpath -Xlinker "$dev/usr/lib" "$@" >"$out" 2>&1 || { cat "$out"; exit 1; }
+# A skipped test counts as passed in the summary, so it is named.
+grep -E 'Test .* skipped' "$out" || true
 grep -E 'Test run with [1-9][0-9]* tests?.* passed' "$out" || { cat "$out"; echo "no test ran"; exit 1; }
 # The process tests wait more than they compute, so they run side by side.
 pids=
