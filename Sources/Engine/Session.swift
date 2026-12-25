@@ -6,7 +6,7 @@ public struct Reply: Codable, Equatable {
 
 /// One error line: a code from the closed list of spec 3.7, a plain reason, then the next useful call (R30).
 struct Failure: Error {
-    enum Code: String { case no_permission, not_found, stale, app_not_responding, no_tree, bad_request }
+    enum Code: String { case no_permission, screen_locked, not_found, stale, app_not_responding, no_tree, bad_request }
     var code: Code, reason: String
     init(_ code: Code, _ reason: String) { self.code = code; self.reason = reason }
 }
@@ -37,7 +37,7 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
             try args.only(1, ["app", "window", "role"])
             guard let query = args.words.first, !query.isEmpty else { throw Failure(.bad_request, "find needs a text") }
             let (window, _) = try target(args)
-            let reading = reader.read(window: window)
+            let reading = try read(window)
             let lines = Engine.find(query, role: args["role"], in: reading)
             return (lines.map { $0.text() } + ["(\(lines.count) shown of \(reading.footer))"]).joined(separator: "\n")
         default: throw Failure(.bad_request, "unknown verb, use apps, see or find")
@@ -50,7 +50,7 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
 
     private func see(_ args: Arguments, _ client: String) throws -> String {
         let (window, note) = try target(args)
-        let reading = reader.read(window: window)
+        let reading = try read(window)
         if reading.lines.isEmpty { throw Failure(reading.stopped == nil ? .no_tree : .app_not_responding, "the window gave no elements") }
         let before = shown[client]?[window]
         // shortcut: past 64 clients the others get one full block again, evict by age if that ever shows
@@ -65,7 +65,7 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
         switch reader.resolve(ref) {
         case .found(let handle, let line):
             guard line.kind.isContainer, line.kind != .row, !full else { return line.text(full: full) }
-            return block(reader.read(window: reader.window(of: ref)!, from: handle))
+            return block(try read(reader.window(of: ref)!, from: handle))
         case .stale(let lines):
             let like = lines.isEmpty ? "nothing looks like it now" : "these look like it now:\n" + lines.map { $0.text() }.joined(separator: "\n")
             throw Failure(.stale, "\(ref) is gone or changed, \(like)")
@@ -76,6 +76,14 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
 
     private func permitted() throws {
         if !desktop.trusted { throw Failure(.no_permission, "the engine has no Accessibility permission: System Settings, Privacy & Security, Accessibility") }
+        if desktop.locked { throw Failure(.screen_locked, "no window can be read until the screen is unlocked") }
+    }
+
+    /// Asks again afterwards, because the screen can lock during a walk and what was read then is not the window.
+    private func read(_ window: T.Handle, from: T.Handle? = nil) throws -> Reading {
+        let reading = reader.read(window: window, from: from)
+        try permitted()
+        return reading
     }
 
     /// The window a read is about. A read never fails because there are several (R9), it says which one it took.

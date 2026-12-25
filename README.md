@@ -26,7 +26,10 @@ What exists today:
 - `bench/run.py` and `bench/tools.py`: the benchmark harness and one adapter per compared tool, see "Run the read-only measurement".
 
 No claim of speed or token savings is made yet.
-Those claims wait for the benchmark described in `docs/spec.md`.
+Reading, the diff and find have worked on a live window, in a first run on a Mac that was busy with other work.
+That run did not show the lead over the best other tool that the design aims for.
+No numbers from it are published: public numbers come only from a quiet machine, and that run is still to be done.
+Check X1 of `docs/spec.md`, whether the engine process pays for itself, is open for the same reason.
 
 ## Run the read-only measurement
 
@@ -36,7 +39,9 @@ It never types, clicks or takes a screenshot.
 You need an Apple silicon Mac with macOS 15 or later, the command line tools (`xcode-select --install`), and Python 3.9 or later.
 The terminal app you use needs the Accessibility permission: System Settings, Privacy & Security, Accessibility.
 Quit and reopen the terminal after giving it.
-The screen has to stay unlocked during the run.
+The screen has to be unlocked.
+If it locks during the run, the harness waits and repeats what the lock touched.
+For numbers worth keeping, close everything else and leave the Mac alone until it ends.
 
 1. Get the source, as a clone or as a tarball.
 

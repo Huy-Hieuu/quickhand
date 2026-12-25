@@ -4,6 +4,8 @@ import argparse, json, os, subprocess, sys, tempfile, unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import run, tools
 
+run.locked = lambda: False      # these tests also run while the screen is locked
+
 SERVER = r'''
 import json, sys
 for line in sys.stdin:
@@ -88,7 +90,7 @@ class Harness(unittest.TestCase):
         self.assertEqual(len(rows), 2 * 6 * 2 + 2)
         self.assertEqual(good.starts, 2)
         self.assertEqual(len(skipped), 1)
-        text = run.summary({"name": "t", "machine": "m", "macos": "0", "reps": 2, "cold": 1, "not_measured": skipped}, rows)
+        text = run.summary({"name": "t", "machine": "m", "macos": "0", "reps": 2, "cold": 1, "load_start": 1, "load_end": 2, "not_measured": skipped}, rows)
         self.assertIn("| fake (lies) | 0/2 | n/a", text)
         self.assertIn("| fake (honest) | 2/2 | ", text)
         self.assertIn("did not start", text)
@@ -132,6 +134,23 @@ class Harness(unittest.TestCase):
         self.assertEqual((stopped, set(rows)), (["bad"], {"honest"}))
         self.assertIn("fake (bad) on list: did not start, too slow", notes[0])
 
+    def test_a_locked_screen_is_waited_out_and_the_repetition_repeated(self):
+        fixture, rows, notes, screen = FakeFixture(), [], [], {"locked": False}
+        def look():
+            was, screen["locked"] = screen["locked"], False     # somebody unlocks it as soon as it was noticed
+            return was
+        tool = FakeTool(fixture)
+        def read():
+            if not rows and not screen.get("once"): screen.update(locked=True, once=True); return tools.Reply("the app itself", 1)
+            return FakeTool.read(tool)
+        tool.read = read
+        old, run.locked = run.locked, look
+        self.addCleanup(setattr, run, "locked", old)
+        run.bench([tool], fixture, "list", argparse.Namespace(reps=2, warmup=0, cold=0, budget=60), lambda t, k, o, p, row: rows.append((o, row["ok"])), notes)
+        self.assertEqual(len(rows), 6)
+        self.assertEqual({ok for o, ok in rows if o != "read"}, {True})
+        self.assertIn("list: the screen was locked during the run, 1 repetitions were done again", notes)
+
     def test_the_time_budget_keeps_what_it_has(self):
         fixture, rows, notes = FakeFixture(), [], []
         tool = FakeTool(fixture)
@@ -152,7 +171,7 @@ sys.path[:0] = [sys.argv[1] + "/bench", sys.argv[1] + "/bench/tests"]
 import run, test_run, tools
 run.ROOT, number = sys.argv[2], int(sys.argv[3])
 import types
-run.subprocess = types.SimpleNamespace(DEVNULL=None, run=lambda *a, **k: None, check_output=lambda *a, **k: "M")
+run.subprocess = types.SimpleNamespace(DEVNULL=None, run=lambda *a, **k: None, check_output=lambda *a, **k: "M", Popen=lambda *a, **k: None)
 run.preflight = lambda: {"accessibility": True, "screen_locked": False, "screen_recording": True}
 calls = []
 class F(test_run.FakeFixture):

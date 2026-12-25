@@ -9,6 +9,7 @@ final class FakeTree: Tree {
         init(_ facts: Facts, _ value: Value?, _ children: [Int]) { self.facts = facts; self.value = value; self.children = children }
     }
     var nodes: [Int: Node] = [:], next = 0, calls = 0, secureReads = 0, silent = false, timeouts = 0, slowValues = false
+    var onCall = {}
 
     func add(_ role: String, _ title: String = "", value: Value? = nil, id: String = "", subrole: String = "", frame: CGRect? = nil, _ children: [Int] = []) -> Int {
         var facts = Facts(role: role)
@@ -20,6 +21,7 @@ final class FakeTree: Tree {
     func add(_ role: String, _ children: [Int]) -> Int { add(role, "", children) }
     func look(_ h: Int) -> Look {
         calls += 1
+        onCall()
         if silent { return .noAnswer }
         return nodes[h].map { .alive($0.facts) } ?? .dead
     }
@@ -107,6 +109,12 @@ func stable(_ s: String) -> String { s.replacing(#/, \d+ ms\)/#, with: ")") }
     #expect(block(r.read(window: w, budget: Budget(seconds: 0))).contains("stopped early: time budget"))
     t.silent = true
     #expect(r.read(window: w).stopped == "the app did not answer")
+}
+
+@Test func aTreeThatHoldsItselfEnds() {
+    let t = FakeTree(), app = t.add("AXApplication", [])
+    t.nodes[app]!.children = [app, t.add("AXMenuBar", [t.add("AXMenuItem", "Quit")])]
+    #expect(Reader(t).read(window: app).lines.count == 1)
 }
 
 @Test func aMissedValueIsReported() {

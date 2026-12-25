@@ -83,6 +83,9 @@ The format is defined in `design.md`, D8.
 - **R14.** The value of a secure field is never asked for, so role and subrole are read before any value.
   The line shows the flag `secure` and no value.
 - **R15.** The last line states counts and the walk time, and says when the walk stopped at its time or node budget and how many rows or children were not shown.
+- **R15a.** While the screen is locked every read answers `screen_locked` and reads nothing, and a walk during which it locked is thrown away.
+  macOS then names each app as its own window and its own child (seen on macOS 26.4), so a walk would go round instead of reading a window.
+  No walk enters the same element twice, whatever a tree claims.
 - **R16.** `see` on a window this client has seen before returns a diff by default: `~` changed, `+` added, `-` with the refs that are gone, then one line of counts.
   When the full block is shorter, the full block is returned.
   `--all` returns the full block.
@@ -138,7 +141,7 @@ Each step may end with `expect <predicate>`.
 
 - **R30.** An error is one line: a code from a closed list, then a short plain reason, then the next useful call when there is one.
 
-Codes: `no_permission`, `out_of_scope`, `not_found`, `stale`, `ambiguous`, `refused`, `needs_permission`, `timeout`, `app_not_responding`, `no_tree`, `bad_request`.
+Codes: `no_permission`, `screen_locked`, `out_of_scope`, `not_found`, `stale`, `ambiguous`, `refused`, `needs_permission`, `timeout`, `app_not_responding`, `no_tree`, `bad_request`.
 
 ### 3.8 Not supported in the background
 
@@ -275,6 +278,9 @@ The smallest reader in the research is 168 lines and the largest projects pass 2
 - Raw results, the script, tool versions and the system version are committed.
   Losses are committed the same way as wins.
 - What was not measured is listed in every results file.
+- Numbers in public files come only from a quiet machine: nobody uses it during the run and nothing else is working.
+  `meta.json` holds the load average before and after, so a busy run shows.
+- A repetition during which the screen was locked is thrown away and done again, for every tool alike, and the results say how many.
 
 ### 7.2 Fixtures
 
@@ -314,6 +320,15 @@ Telemetry and update checks of every tool are switched off for the runs, and eac
 
 For each tool and fixture: full read, read after one change, find one element by label, press a button, type 20 characters into a field, read back a value.
 200 repetitions after 10 warm-ups, plus 20 cold repetitions where the engine or daemon is restarted first.
+The cold read is timed from an engine or daemon that already answers, so its own start is not in the number.
+Two costs remain in our first read, and both are left as they are:
+
+- The first permission check of a process asks a system service.
+  Doing it before the engine listens would only move it out of the timed part.
+  Doing it in parallel was tried: it helped a client that asks for `apps` first and slowed one that starts with `see`.
+- The first call to an app sets up a connection to that app.
+  Warming the engine on itself or on the system-wide element does not shorten it, and the engine does not call apps nobody asked about.
+
 Recorded per repetition: wall time, bytes out, bytes in, CPU time of the tool's processes, memory (the peak of a one-shot process, the resident size of a daemon after the call), and whether the fixture came to the front.
 The lookup of a ref before a press or a type is not timed here, because layer 2 counts it.
 A call that takes over 10 s is recorded as too slow, and the operation is dropped for that tool on that fixture.
