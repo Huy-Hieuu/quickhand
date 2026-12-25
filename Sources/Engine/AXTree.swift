@@ -13,9 +13,24 @@ public final class AXTree: Tree {
     /// Children taken from a container that cannot name its visible rows.
     private static let most = 500
 
-    public init() {
+    private var watcher: Watcher?
+
+    /// `watching`: listen to apps, so that a read asks only for what changed. Off until X2 has shown that they report every change.
+    public init(watching: Bool = false) {
+        if watching { watcher = Watcher(meter) }
         // Set on the system-wide element, the timeout holds for every element this process uses.
         AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), Float(Budget().seconds))
+    }
+
+    public func changes(_ window: AXUIElement, since: Int?) -> Changes<AXUIElement>? {
+        var pid = pid_t()
+        guard let watcher, AXUIElementGetPid(window, &pid) == .success else { return nil }
+        return watcher.changes(pid, since: since)
+    }
+
+    public func distrust(_ window: AXUIElement) {
+        var pid = pid_t()
+        if AXUIElementGetPid(window, &pid) == .success { watcher?.distrust(pid) }
     }
 
     public func look(_ handle: AXUIElement) -> Look { look(handle, []).0 }

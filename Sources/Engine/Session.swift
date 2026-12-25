@@ -1,3 +1,6 @@
+import Dispatch
+import Darwin
+
 public struct Reply: Codable, Equatable {
     public var ok: Bool
     public var text: String
@@ -20,6 +23,7 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
     /// Routes that brought an app to the front once, as pid and route (R28).
     var spoiled = Set<String>()
     var shown: [String: [T.Handle: [Line]]] = [:]
+    private var lastApps: [String: (App, UInt64)] = [:]
 
     /// The policy is asked for on every request, so a change to it counts at once. Without one nothing can be operated.
     public init(tree: T, desktop: D, policy: @escaping () throws -> Policy = { Policy() }, log: @escaping (Record) throws -> Void = { _ in }, meter: Meter = Meter()) {
@@ -55,7 +59,7 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
             try args.only(1, ["app", "window", "role"])
             guard let query = args.words.first, !query.isEmpty else { throw Failure(.bad_request, "find needs a text") }
             let (window, note) = try target(args)
-            let reading = try read(window)
+            let reading = try read(window, changedOnly: true)
             let lines = meter.clock(\.text) { Engine.find(query, role: args["role"], in: reading) }
             // "Not there" is only true of a whole window.
             if lines.isEmpty, reading.stopped != nil { throw Failure(.timeout, "no match so far, and it may still exist: \(reading.footer)") }
@@ -70,7 +74,7 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
 
     private func see(_ args: Arguments, _ client: String) throws -> String {
         let (window, note) = try target(args)
-        let reading = try read(window)
+        let reading = try read(window, changedOnly: args["all"] == nil)
         let before = shown[client]?[window]
         // shortcut: past 64 clients the others get one full block again, evict by age if that ever shows
         if shown[client] == nil && shown.count >= 64 { shown = [:] }
@@ -119,8 +123,9 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
     }
 
     /// Asks again afterwards, because the screen can lock during a walk and what was read then is not the window.
-    func read(_ window: T.Handle, from: T.Handle? = nil) throws -> Reading {
-        let reading = reader.read(window: window, from: from)
+    /// `changedOnly` is for looking, never for judging a step.
+    func read(_ window: T.Handle, from: T.Handle? = nil, changedOnly: Bool = false) throws -> Reading {
+        let reading = changedOnly ? reader.readChanges(window: window) : reader.read(window: window, from: from)
         try permitted()
         if reading.lines.isEmpty { throw Failure(reading.stopped == nil ? .no_tree : .app_not_responding, "the window gave no elements") }
         return reading
@@ -134,11 +139,23 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
         return matches
     }
 
+    /// The same for a read, without the list of every app where one that was found before still is what was asked for.
+    /// A second copy that was started since is noticed after at most 30 s. An action never goes this way (R10).
+    private func appsToRead(_ name: String) throws -> [App] {
+        if let pid = pid_t(name) { return try desktop.app(pid).map { [$0] } ?? apps(name) }
+        let now = DispatchTime.now().uptimeNanoseconds
+        if let (known, at) = lastApps[name], now - at < 30_000_000_000, desktop.app(known.pid) == known { return [known] }
+        let matches = try apps(name)
+        lastApps = lastApps.count < 64 ? lastApps : [:]
+        lastApps[name] = matches.count == 1 ? (matches[0], now) : nil
+        return matches
+    }
+
     /// The window a read is about. A read never fails because there are several (R9), it says which one it took.
     private func target(_ args: Arguments) throws -> (T.Handle, String?) {
         guard let name = args["app"] else { throw Failure(.bad_request, "--app is missing, see: quickhand apps") }
         try permitted()
-        let matches = try apps(name), app = matches[0]
+        let matches = try appsToRead(name), app = matches[0]
         try inScope(app)
         guard let windows = desktop.windows(of: app) else { throw Failure(.app_not_responding, "try again") }
         prune()

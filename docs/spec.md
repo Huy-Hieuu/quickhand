@@ -70,6 +70,8 @@ Both exist because an MCP client wants typed tools and a shell wants a command, 
 - **R9.** When an app has several windows and none is named, `see` answers with the window list and reads the main window, and says so in one line.
   `find` does the same, with that line at the end.
   It never fails with an ambiguity error for a read.
+  A read that names an app it found before uses that app as long as the same process still has the name, so a second copy started since is noticed after at most 30 s.
+  An action always looks at every running app.
 - **R10.** An action on an ambiguous target is refused, with the candidates in the reply.
 
 ### 3.4 Read replies
@@ -442,6 +444,7 @@ bench/
   get_tools.sh         the compared tools at pinned versions
   tools.py             one adapter per tool and mode for layer 1
   floor/               the least a read of a window can cost
+  changes.py, notify/  X2, whether an app reports every change
   tests/               checks of the fixtures and the harness, no permission needed
   results/<date>-<name>/
     meta.json          machine class, system version, tool versions, modes, what was not measured
@@ -464,7 +467,9 @@ They are checked at the end of the stage that produces the number, and the outco
   Then the engine keeps only what the permission identity needs, and D2 is rewritten.
 - **X2. Notifications cannot be trusted, or are not needed.**
   On F1, F3 and F4, compare what notifications reported with the difference between full walks, over 500 scripted changes.
-  If more than 1 percent of real changes had no notification on any fixture class, dirty-subtree reads are not built for that class.
+  The check compares the answers and not the notifications: `bench/changes.py` makes twelve kinds of change in turn and reads the window both ways after each.
+  If more than 1 percent of the answers are wrong on any fixture class, changed-only reads stay off for that class.
+  They are built and off, and only `QUICKHAND_CHANGED_ONLY=1` in the engine's environment turns them on, for this check and the benchmark.
   If stage 1 already meets T1 to T4, they are not built at all.
   If settle by notification is slower or less reliable at C2 than a fixed short wait plus a second walk, settle is replaced by that.
 - **X3. The format is not the saving.**

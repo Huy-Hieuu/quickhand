@@ -4,7 +4,7 @@
 Usage: tasks.py --name NAME [--fixtures form,list,triple,web,browser] [--tasks J12,...] [--reps 20]
 Quickhand only so far. It acts on our own fixture windows, behind the window in use, and on nothing else.
 """
-import argparse, datetime, json, os, platform, re, subprocess, sys, tempfile, time
+import argparse, datetime, json, os, re, subprocess, sys, tempfile, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import run, tools
@@ -172,8 +172,7 @@ def main():
     if not state["accessibility"]: sys.exit("not measured: no Accessibility grant for this terminal")
     if state["screen_locked"]: sys.exit("not measured: the screen is locked")
     subprocess.Popen(["/usr/bin/caffeinate", "-di", "-w", str(os.getpid())])
-    meta = {"name": args.name, "machine": subprocess.check_output(["sysctl", "-n", "machdep.cpu.brand_string"], text=True).strip(),
-            "macos": platform.mac_ver()[0], "reps": args.reps, "load_start": os.getloadavg()[0]}
+    meta = {"name": args.name, **run.machine(), "reps": args.reps, "load_start": os.getloadavg()[0]}
     os.makedirs(directory)
     rows = []
     with tempfile.TemporaryDirectory(prefix="qh") as tmp, open(os.path.join(directory, "tasks.jsonl"), "w") as log:

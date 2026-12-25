@@ -56,6 +56,18 @@ class Fixture: NSObject {
         Log.write("changed", ["value": changes])
     }
 
+    private(set) var turn = 0
+    /// The next of the ways in which an app changes by itself, each of them visible and never the same state twice in a row.
+    final func vary() {
+        guard !kinds.isEmpty else { return }
+        let (name, body) = kinds[turn % kinds.count]
+        // Every second round goes the other way, so each kind changes something every time.
+        body(turn / kinds.count % 2 == 0)
+        turn += 1
+        Log.write("varied", ["value": name])
+    }
+    var kinds: [(String, (Bool) -> Void)] { [] }
+
     /// What the text fields hold, for the log.
     var contents: [String: String] { [:] }
 
@@ -83,7 +95,8 @@ final class FormFixture: Fixture, NSTextFieldDelegate, NSTableViewDataSource, NS
     private let popup = NSPopUpButton()
     private let send = NSButton(title: "Send", target: nil, action: nil)
     private let table = NSTableView()
-    private let rows = (1...12).map { ("Article \($0)", "\($0).50") }
+    private var rows = (1...12).map { ("Article \($0)", "\($0).50") }
+    private let hint = label("Saved", NSRect(x: 200, y: 12, width: 160, height: 18))
     private var sheet: FixtureWindow?
     private let sheetField = NSTextField(frame: NSRect(x: 100, y: 60, width: 180, height: 24))
     private var amount: NSTextField { fields[2] }
@@ -137,6 +150,8 @@ final class FormFixture: Fixture, NSTextFieldDelegate, NSTableViewDataSource, NS
         send.action = #selector(pressed)
         send.frame = NSRect(x: 430, y: 44, width: 110, height: 30)
         add(send, "send")
+        hint.isHidden = true
+        add(hint, "hint")
         reset()
     }
 
@@ -156,6 +171,30 @@ final class FormFixture: Fixture, NSTextFieldDelegate, NSTableViewDataSource, NS
         popup.selectItem(at: 0)
         table.deselectAll(nil)
         send.isEnabled = false
+        guard turn > 0 else { return }      // a reload makes new elements, which a reset between two reads must not do
+        hint.isHidden = true
+        rows = (1...12).map { ("Article \($0)", "\($0).50") }
+        table.reloadData()
+    }
+
+    override var kinds: [(String, (Bool) -> Void)] {
+        let row = table
+        return [
+            ("text", { [self] on in (window.contentView!.subviews.first as! NSTextField).stringValue = on ? "Ready" : "Working" }),
+            ("field", { [self] on in fields[0].stringValue = on ? "Ada Example" : "" }),
+            ("checkbox", { [self] on in checks[0].state = on ? .on : .off }),
+            ("enabled", { [self] on in send.isEnabled = on }),
+            ("popup", { [self] on in popup.selectItem(at: on ? 1 : 0) }),
+            ("cell", { [self] on in rows[1].1 = on ? "99.00" : "2.50"; row.reloadData(forRowIndexes: [1], columnIndexes: [1]) }),
+            ("cell in place", { on in (row.view(atColumn: 1, row: 2, makeIfNecessary: true) as! NSTextField).stringValue = on ? "77.00" : "3.50" }),
+            ("row added or removed", { [self] on in
+                if on { rows.append(("Article 13", "13.50")); row.insertRows(at: [12]) } else { rows.removeLast(); row.removeRows(at: [12]) }
+            }),
+            ("selection", { on in on ? row.selectRowIndexes([4], byExtendingSelection: false) : row.deselectAll(nil) }),
+            ("text shown or hidden", { [self] on in hint.isHidden = !on }),
+            ("button renamed", { [self] on in (window.contentView!.subviews.compactMap { $0 as? NSButton }.first { ["Archive", "Restore"].contains($0.title) })!.title = on ? "Restore" : "Archive" }),
+            ("rows sorted", { [self] _ in rows.reverse(); row.reloadData() }),
+        ]
     }
 
     func controlTextDidChange(_ note: Notification) {

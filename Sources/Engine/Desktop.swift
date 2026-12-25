@@ -14,6 +14,8 @@ public protocol Desktop {
     var locked: Bool { get }
     /// Front to back.
     func apps() -> [App]
+    /// One running app, asked for by itself: naming every app on the Mac is most of what a request costs outside the app.
+    func app(_ pid: pid_t) -> App?
     /// The main window first. Nil when the app did not answer.
     func windows(of app: App) -> [Handle]?
     /// The app whose process an element lives in.
@@ -42,12 +44,17 @@ public struct LiveDesktop: Desktop {
             let windows = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
             var seen = Set<pid_t>()
             return windows.compactMap { window in
-                guard window[kCGWindowLayer as String] as? Int == 0, let pid = window[kCGWindowOwnerPID as String] as? pid_t, seen.insert(pid).inserted,
-                      let app = NSRunningApplication(processIdentifier: pid), app.activationPolicy != .prohibited else { return nil }
-                return App(pid: pid, name: app.localizedName ?? "", bundle: app.bundleIdentifier ?? "")
-        
+                guard window[kCGWindowLayer as String] as? Int == 0, let pid = window[kCGWindowOwnerPID as String] as? pid_t, seen.insert(pid).inserted else { return nil }
+                return running(pid)
+            }
         }
     }
+
+    public func app(_ pid: pid_t) -> App? { tree.meter.clock(\.system) { running(pid) } }
+
+    private func running(_ pid: pid_t) -> App? {
+        guard let app = NSRunningApplication(processIdentifier: pid), app.activationPolicy != .prohibited else { return nil }
+        return App(pid: pid, name: app.localizedName ?? "", bundle: app.bundleIdentifier ?? "")
     }
 
     public func owner(of handle: AXUIElement) -> App? {

@@ -26,6 +26,7 @@ app.whenReady().then(async () => {
   const page = code => window.webContents.executeJavaScript(code);
   process.on("SIGUSR1", () => page("change()"));
   process.on("SIGUSR2", () => page("reset()"));
+  process.on("SIGWINCH", () => page("vary()"));
   for (const end of ["SIGTERM", "SIGINT"]) process.on(end, () => app.quit());
   if (!selftest) {
     window.showInactive();
@@ -37,7 +38,7 @@ app.whenReady().then(async () => {
   window.webContents.focus();
   window.webContents.sendInputEvent({ type: "char", keyCode: "5" });
   await new Promise(done => setTimeout(done, 200));
-  await page(`report("key event"); button("Send").click(); field("Paid").click(); change(); reset()`);
+  await page(`report("key event"); button("Send").click(); field("Paid").click(); change(); for (let i = 0; i < 24; i++) vary(); reset()`);
   app.quit();
 });
 app.on("window-all-closed", () => app.quit());

@@ -50,7 +50,8 @@ do {
     case nil, "help", "--help", "-h": print(usage)
     case "--version": print("quickhand 0.1.0")
     case "serve":
-        let tree = AXTree()
+        // For measuring only, see X2 in docs/spec.md.
+        let tree = AXTree(watching: ProcessInfo.processInfo.environment["QUICKHAND_CHANGED_ONLY"] == "1")
         let directory = try engineDirectory()
         let session = Session(tree: tree, desktop: LiveDesktop(tree), policy: { try Policy.load(directory) }, log: { try append($0, directory) }, meter: tree.meter)
         try serve(directory) { session.answer($0.args, client: $0.client, times: $0.times ?? false) }

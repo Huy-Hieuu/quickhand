@@ -68,6 +68,11 @@ public protocol Tree {
     /// Children on screen where the element can tell (tables, outlines, lists), else all, with the full count.
     func children(_ handle: Handle, role: String) -> (shown: [Handle], total: Int)
 
+    /// What the app reported since a point in its log, nil when nobody listens to it. `since` nil asks for the point only.
+    func changes(_ window: Handle, since: Int?) -> Changes<Handle>?
+    /// The app left out a change. Nobody listens to it any more.
+    func distrust(_ window: Handle)
+
     /// The element's default action, once.
     func press(_ handle: Handle) -> Delivery
     func write(_ handle: Handle, _ value: Value) -> Delivery
@@ -86,4 +91,9 @@ public protocol Tree {
     /// Runs one of the calls above and returns when the app has come to rest, or after `limit` milliseconds.
     /// `late`: the call returns before the app has seen it, so the first sign of it is waited for.
     func settled(_ handle: Handle, late: Bool, limit: Int, _ body: () -> Delivery) -> Delivery
+}
+
+public extension Tree {
+    func changes(_ window: Handle, since: Int?) -> Changes<Handle>? { nil }
+    func distrust(_ window: Handle) {}
 }

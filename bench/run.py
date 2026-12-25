@@ -44,7 +44,7 @@ class Fixture:
         self.pid = self.wait("ready")["pid"]
 
     def tell(self, order):
-        os.kill(self.pid, signal.SIGUSR1 if order == "change" else signal.SIGUSR2)
+        os.kill(self.pid, {"change": signal.SIGUSR1, "reset": signal.SIGUSR2, "vary": signal.SIGWINCH}[order])
 
     def events(self):
         with open(self.path, "rb") as f:
@@ -282,7 +282,7 @@ def where_the_time_goes(rows):
     """The parts of a call to the engine. Averages over the middle half of the repetitions, so that the parts add up and an outlier does not count."""
     groups = {}
     for r in rows:
-        if r["ok"] and r.get("times") and r["phase"] == "warm": groups.setdefault((r["fixture"], r["op"]), []).append(r)
+        if r["ok"] and r.get("times") and r["phase"] == "warm": groups.setdefault((r["fixture"], r["op"] + (", changed-only" if "changed-only" in r.get("mode", "") else "")), []).append(r)
     if not groups: return []
     out = ["", "## Where the time of quickhand goes (kept connection)", "",
            "`app` is the wait for the app's answers, and `app CPU` the part of it in which the app computed.",
@@ -395,6 +395,10 @@ def bench(adapters, fixture, kind, args, record, not_measured, ops=OPS):
         if pauses: not_measured.append(f"{kind}: the screen was locked during the run, {len(pauses)} repetitions were done again")
 
 
+def machine():
+    return {"machine": subprocess.check_output(["sysctl", "-n", "machdep.cpu.brand_string"], text=True).strip(), "macos": platform.mac_ver()[0]}
+
+
 def preflight():
     """Permissions of this terminal, read without a prompt."""
     return json.loads(subprocess.run([fixture_binary("QHForm"), "preflight"], check=True, capture_output=True, text=True).stdout)
@@ -441,8 +445,7 @@ def main():
             elif "with screenshot" in cls.mode and not state["screen_recording"]:
                 not_measured.append(f"{cls.name} ({cls.mode}): no Screen Recording grant")
             else: adapters.append(tool)
-        meta = {"name": args.name, "machine": subprocess.check_output(["sysctl", "-n", "machdep.cpu.brand_string"], text=True).strip(),
-                "macos": platform.mac_ver()[0], "reps": args.reps, "warmup": args.warmup, "cold": args.cold, "read_only": args.read_only, "limit_s": args.limit, "budget_s": args.budget, "load_start": os.getloadavg()[0], "preflight": state,
+        meta = {"name": args.name, **machine(), "reps": args.reps, "warmup": args.warmup, "cold": args.cold, "read_only": args.read_only, "limit_s": args.limit, "budget_s": args.budget, "load_start": os.getloadavg()[0], "preflight": state,
                 "tools": [{"tool": t.name, "mode": t.mode, "version": t.version()} for t in adapters], "not_measured": not_measured}
         os.makedirs(directory)
         def save():
