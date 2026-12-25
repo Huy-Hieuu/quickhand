@@ -411,14 +411,22 @@ A rule in the gate is a boundary for everything that goes through the engine.
 
 ### D13. The visual fallback is text first
 
-**Chosen.** Only when a window or a region has no usable tree, such as a canvas, a game or a remote desktop view.
+**Chosen.** Only when the text of a window is not enough, such as a canvas, a game, a remote desktop view or an icon without a label.
 
-- `look` captures that one window, runs on-device text recognition, and returns lines of recognized text with refs such as `o3` that carry a position.
-- An image is returned only when the caller asks for it, scaled down, for that window only.
-- Acting on such a ref is a pointer event posted to the process at that position, verified by a second capture of the same region.
+- `look` captures that one window, or the part of it that an element takes, scaled down and with secret fields painted black (R43 to R47).
+- It is refused while the window can be read as text and the client has not done so.
 
-**Why.** Recognized text costs a few hundred bytes where an image costs thousands of tokens.
+**Changed.** The first version answered with recognized text and refs such as `o3`, and gave an image only on request.
+The image is built first: the agent can read it by itself, and it also shows what recognition cannot say, such as a drawing or a color.
+Recognized text and acting on a position are not built.
+
+**Why text first.** A line of text costs tens of bytes where an image costs thousands of tokens.
 The research shows the token cost of the other tools is dominated by images that were not needed.
+
+**Limits.** An image can show what the tree does not name.
+A secret that an app draws by itself, without a secure field, is not recognised and not blacked out.
+The public calls lead from an element to its window only by app, place and title, so two equal windows at the same place are `ambiguous`.
+macOS itself may ask the person now and then whether an app may go on recording the screen, and no app can prevent that.
 
 **Stage.** Built last.
 Falsifier X6 decides how much it matters.
