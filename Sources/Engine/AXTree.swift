@@ -14,7 +14,7 @@ public final class AXTree: Tree {
 
     public init() {
         // Set on the system-wide element, the timeout holds for every element this process uses.
-        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.25)
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), Float(Budget().seconds))
     }
 
     public func look(_ handle: AXUIElement) -> Look {

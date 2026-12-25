@@ -2,9 +2,10 @@ import CoreGraphics
 import Foundation
 
 public struct Budget {
+    /// Also how long one call may wait for the app: a busy app that stalls for a second still gets read.
     public var seconds: Double
     public var nodes: Int
-    public init(seconds: Double = 1.5, nodes: Int = 3000) { self.seconds = seconds; self.nodes = nodes }
+    public init(seconds: Double = 3, nodes: Int = 3000) { self.seconds = seconds; self.nodes = nodes }
 }
 
 /// One finished walk.

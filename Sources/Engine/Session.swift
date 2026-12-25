@@ -6,7 +6,7 @@ public struct Reply: Codable, Equatable {
 
 /// One error line: a code from the closed list of spec 3.7, a plain reason, then the next useful call (R30).
 struct Failure: Error {
-    enum Code: String { case no_permission, screen_locked, not_found, stale, app_not_responding, no_tree, bad_request }
+    enum Code: String { case no_permission, screen_locked, not_found, stale, timeout, app_not_responding, no_tree, bad_request }
     var code: Code, reason: String
     init(_ code: Code, _ reason: String) { self.code = code; self.reason = reason }
 }
@@ -39,6 +39,8 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
             let (window, _) = try target(args)
             let reading = try read(window)
             let lines = Engine.find(query, role: args["role"], in: reading)
+            // "Not there" is only true of a whole window.
+            if lines.isEmpty, reading.stopped != nil { throw Failure(.timeout, "no match so far, and it may still exist: \(reading.footer)") }
             return (lines.map { $0.text() } + ["(\(lines.count) shown of \(reading.footer))"]).joined(separator: "\n")
         default: throw Failure(.bad_request, "unknown verb, use apps, see or find")
         }
@@ -51,7 +53,6 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
     private func see(_ args: Arguments, _ client: String) throws -> String {
         let (window, note) = try target(args)
         let reading = try read(window)
-        if reading.lines.isEmpty { throw Failure(reading.stopped == nil ? .no_tree : .app_not_responding, "the window gave no elements") }
         let before = shown[client]?[window]
         // shortcut: past 64 clients the others get one full block again, evict by age if that ever shows
         if shown[client] == nil && shown.count >= 64 { shown = [:] }
@@ -83,6 +84,7 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
     private func read(_ window: T.Handle, from: T.Handle? = nil) throws -> Reading {
         let reading = reader.read(window: window, from: from)
         try permitted()
+        if reading.lines.isEmpty { throw Failure(reading.stopped == nil ? .no_tree : .app_not_responding, "the window gave no elements") }
         return reading
     }
 
@@ -121,7 +123,9 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
         let known = reader.windows
         guard known.count > Self.keptWindows else { return }
         for window in known {
-            guard case .dead = tree.look(window) else { continue }
+            let answer = tree.look(window)
+            if case .noAnswer = answer { return }       // one wait is enough, the next request goes on
+            guard case .dead = answer else { continue }
             reader.forget(window: window)
             for client in shown.keys { shown[client]![window] = nil }
         }

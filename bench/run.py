@@ -17,7 +17,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEXT = "ABCDEFGHIJ0123456789"
 OPS = {"form": ["read", "change", "find", "press", "type", "value"], "list": ["read", "change", "find"]}
 APPS = {"form": "QHForm", "list": "QHList"}
-FIND = {"form": "Archive", "list": "Item 12"}
+# What to look for, and the label it is part of. A tool that finds nothing often repeats the query, which must not count as found.
+FIND = {"form": ("Archiv", "Archive"), "list": ("tem 12", "Item 12")}
 
 
 def fixture_binary(app):
@@ -125,7 +126,8 @@ def usage(pids):
 def measure(tool, fixture, kind, op):
     """One repetition. The setup is untimed: reset, the baseline of a diff, and the lookup of a ref."""
     fixture.reset()
-    label = {"press": "Archive", "type": "Reference", "value": "Reference", "find": FIND[kind]}.get(op)
+    label = {"press": "Archive", "type": "Reference", "value": "Reference"}.get(op)
+    query, found = FIND[kind]
     if op == "change":
         tool.change()
         fixture.change()
@@ -138,7 +140,7 @@ def measure(tool, fixture, kind, op):
     fixture.events()
     pids = tool.pids()
     cpu, _ = usage(pids)
-    args = {"press": (label,), "find": (label,), "value": (label,), "type": (label, TEXT)}.get(op, ())
+    args = {"press": (label,), "find": (query,), "value": (label,), "type": (label, TEXT)}.get(op, ())
     start = time.perf_counter_ns()
     reply = getattr(tool, op)(*args)
     ms = (time.perf_counter_ns() - start) / 1e6
@@ -150,7 +152,7 @@ def measure(tool, fixture, kind, op):
     elif op == "type": done = fixture.reset()["Reference"] == TEXT
     else:
         want = {"read": ["Archive", "Article 1"] if kind == "form" else ["Item 1", "Item 12"],
-                "change": [f"Changes: {fixture.count}"], "find": [label], "value": [TEXT]}[op]
+                "change": [f"Changes: {fixture.count}"], "find": [found], "value": [TEXT]}[op]
         done = all(w in reply.text for w in want)
     ok = done and not reply.failed
     said = {} if ok else {"said": clean(reply.text)}        # a failure has to explain itself
@@ -252,7 +254,8 @@ def bench(adapters, fixture, kind, args, record, not_measured, ops=OPS):
             if missing: not_measured.append(f"{tool.name} ({tool.mode}) on {kind}: cannot do {', '.join(missing)} yet")
         for i in range(args.warmup + args.reps):
             for op in ops[kind]:
-                for tool in list(live):
+                turn_of = i % max(1, len(live))      # nobody is always first, where a stall of the fixture hits
+                for tool in live[turn_of:] + live[:turn_of]:
                     key = (tool, op)
                     if key in dropped or not hasattr(tool, op): continue      # quickhand cannot act yet
                     row, seconds = turn(tool, op)
