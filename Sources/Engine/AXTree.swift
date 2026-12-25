@@ -18,15 +18,18 @@ public final class AXTree: Tree {
         AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), Float(Budget().seconds))
     }
 
-    public func look(_ handle: AXUIElement) -> Look {
-        var raw: CFArray?
-        switch meter.trip({ AXUIElementCopyMultipleAttributeValues(handle, Self.first, AXCopyMultipleAttributeOptions(), &raw) }) {
+    public func look(_ handle: AXUIElement) -> Look { look(handle, []).0 }
+
+    public func look(_ handle: AXUIElement, _ ahead: Ahead) -> (Look, Early<AXUIElement>) {
+        var raw: CFArray?, early = Early<AXUIElement>()
+        let names = ahead.isEmpty ? Self.first : Self.first as! [String] + (ahead.contains(.value) ? [kAXValueAttribute] : []) + (ahead.contains(.children) ? [kAXChildrenAttribute] : []) as CFArray
+        switch meter.trip({ AXUIElementCopyMultipleAttributeValues(handle, names, AXCopyMultipleAttributeOptions(), &raw) }) {
         case .success: break
-        case .cannotComplete: timeouts += 1; return .noAnswer
-        default: return .dead
+        case .cannotComplete: timeouts += 1; return (.noAnswer, early)
+        default: return (.dead, early)
         }
         // A missing attribute comes back as an error value, which no cast below accepts.
-        guard let v = raw as? [AnyObject], v.count == 11, let role = v[0] as? String else { return .dead }
+        guard let v = raw as? [AnyObject], v.count == CFArrayGetCount(names), let role = v[0] as? String else { return (.dead, early) }
         var facts = Facts(role: role)
         facts.subrole = v[1] as? String ?? ""
         facts.title = v[2] as? String ?? ""
@@ -38,7 +41,18 @@ public final class AXTree: Tree {
         facts.expanded = v[8] as? Bool
         var origin = CGPoint.zero, size = CGSize.zero
         if unpack(v[9], .cgPoint, &origin), unpack(v[10], .cgSize, &size) { facts.frame = CGRect(origin: origin, size: size) }
-        return .alive(facts)
+        if ahead.contains(.value) { early.value = .some(read(v[11])) }
+        if ahead.contains(.children) {
+            // shortcut: this answer has no limit, and the reader only asks for it where the last one was below it.
+            let all = v[v.count - 1] as? [AXUIElement] ?? []
+            early.children = (Array(all.prefix(Self.most)), all.count)
+        }
+        // An app that stalls in the middle marks the rest as not answered.
+        for late in v[11...] where CFGetTypeID(late) == AXValueGetTypeID() {
+            var error = AXError.success
+            if AXValueGetValue(late as! AXValue, .axError, &error), error == .cannotComplete { timeouts += 1 }
+        }
+        return (.alive(facts), early)
     }
 
     private func unpack<T: BitwiseCopyable>(_ value: AnyObject, _ type: AXValueType, _ out: inout T) -> Bool {
@@ -46,8 +60,10 @@ public final class AXTree: Tree {
         return AXValueGetValue(value as! AXValue, type, &out)
     }
 
-    public func value(_ handle: AXUIElement) -> Value? {
-        switch attribute(handle, kAXValueAttribute) {
+    public func value(_ handle: AXUIElement) -> Value? { read(attribute(handle, kAXValueAttribute)) }
+
+    private func read(_ value: AnyObject?) -> Value? {
+        switch value {
         case let text as String: return .text(text)
         case let number as NSNumber: return .number(number.doubleValue)
         case let text as NSAttributedString: return .text(text.string)

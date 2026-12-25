@@ -83,6 +83,8 @@ The format is defined in `design.md`, D8.
 - **R13.** A text longer than 120 characters is cut, and the mark with the full length stands outside the quotes.
   `see <ref> --full` returns it whole.
 - **R14.** The value of a secure field is never asked for, so role and subrole are read before any value.
+  A repeated read asks for a value together with the role only where the element was of a kind that takes no text the last time, such as a text or a checkbox.
+  Anything that takes text can turn into a password field between two reads, so its value always waits for the role.
   The line shows the flag `secure` and no value.
 - **R15.** The last line states counts and the walk time, and says when the walk stopped at its time or node budget and how many rows or children were not shown.
 - **R15a.** While the screen is locked every read answers `screen_locked` and reads nothing, and a walk during which it locked is thrown away.
@@ -266,9 +268,9 @@ Targets are for the fixtures of section 7 on the reference machine class (Apple 
 | T7 | First `see` of an app the engine has not touched yet | 300 ms | 600 ms |
 | T8 | Added time of the CLI client over an MCP call | 10 ms | 20 ms |
 
-- **R42.** T1 to T6 are each at least 3 times faster at p50 than the best other, or the claim "faster" is dropped for that operation in the README.
-  For T1, T3 and T4 the factor of 3 is out of reach while every read asks about every element, because the best others already make one call per element (`speed.md`).
-  It stays as the goal for reads that ask only for what changed, and until those exist the README states the measured factor and no more.
+- **R42.** The README calls an operation "faster" only when a quiet run shows it at p50 against the best other, and gives the factor from that run and no other number.
+  Reads (T1 to T4) have no target factor, because every reader has to ask about every element and the best others already make one call per element (`speed.md`).
+  T5 and T6 are each at least 3 times faster at p50 than the best other, or the word is dropped for them.
 
 T1 and T3 look generous next to the earlier hint of 61 ms for 76 elements with an unoptimized reader.
 They are set for stage 1, where every read is a bounded full walk.

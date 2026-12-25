@@ -53,6 +53,8 @@ public final class Reader<T: Tree> {
     private var refs: [T.Handle: String] = [:]
     private var lastRef = 0
     private var walks = 0
+    /// What the last read of each window had to ask an element for after its facts. The next one asks for it in the same call.
+    private var asked: [T.Handle: [T.Handle: Ahead]] = [:]
 
     public init(_ tree: T) { self.tree = tree }
 
@@ -66,11 +68,13 @@ public final class Reader<T: Tree> {
         let start = DispatchTime.now().uptimeNanoseconds
         walks += 1
         let timeouts = tree.timeouts
-        var walk = Walk(deadline: start + UInt64(budget.seconds * 1e9), nodes: budget.nodes)
+        var walk = Walk(deadline: start + UInt64(budget.seconds * 1e9), nodes: budget.nodes, hints: asked[window] ?? [:])
         visit(from ?? window, 0, nil, 0, &walk)
         bind(&walk, window)
         visited = Array(walk.seen)
         if tree.timeouts > timeouts { walk.reading.stopped = "the app did not answer" }
+        // Only a whole read knows which elements are gone.
+        asked[window] = from == nil && walk.reading.stopped == nil ? walk.asked : walk.hints.merging(walk.asked) { $1 }
         walk.reading.milliseconds = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6
         return walk.reading
     }
@@ -78,6 +82,9 @@ public final class Reader<T: Tree> {
     private struct Walk {
         var deadline: UInt64
         var nodes: Int
+        var hints: [T.Handle: Ahead] = [:]
+        var asked: [T.Handle: Ahead] = [:]
+        var early: [T.Handle: Early<T.Handle>] = [:]
         var reading = Reading()
         var found: [(handle: T.Handle, fingerprint: Fingerprint)] = []
         var seen = Set<T.Handle>()
@@ -90,14 +97,32 @@ public final class Reader<T: Tree> {
             return true
         }
 
-        mutating func look(_ tree: T, _ handle: T.Handle) -> Facts? {
+        mutating func look(_ tree: T, _ handle: T.Handle, in parent: String) -> Facts? {
             // An app can name an element inside itself, and a walk must not go round.
             guard spend(), seen.insert(handle).inserted else { return nil }
-            switch tree.look(handle) {
-            case .alive(let facts): return facts
+            // Rows and cells always have something inside, so that is asked for from the start.
+            let (look, answers) = tree.look(handle, hints[handle] ?? (["AXTable", "AXOutline", "AXRow"].contains(parent) ? .children : []))
+            switch look {
+            case .alive(let facts):
+                early[handle] = answers
+                return facts
             case .dead: return nil
             case .noAnswer: reading.stopped = "the app did not answer"; return nil
             }
+        }
+
+        /// The value and the children, from the call that brought the facts or from one of their own.
+        mutating func value(_ tree: T, _ handle: T.Handle, _ role: String) -> Value? {
+            asked[handle, default: []].formUnion(Ahead.allowed(role).intersection(.value))
+            if Ahead.allowed(role).contains(.value), let value = early[handle]?.value { return value }
+            return tree.value(handle)
+        }
+
+        mutating func children(_ tree: T, _ handle: T.Handle, _ role: String) -> (shown: [T.Handle], total: Int) {
+            let known = Ahead.allowed(role).contains(.children) ? early[handle]?.children : nil
+            let children = known ?? tree.children(handle, role: role)
+            if children.total == children.shown.count { asked[handle, default: []].formUnion(Ahead.allowed(role).intersection(.children)) }
+            return children
         }
 
         mutating func emit(_ line: Line, _ handle: T.Handle, _ fingerprint: Fingerprint) {
@@ -106,8 +131,8 @@ public final class Reader<T: Tree> {
         }
     }
 
-    private func visit(_ handle: T.Handle, _ depth: Int, _ clip: CGRect?, _ indent: Int, _ walk: inout Walk) {
-        guard depth < 100, let facts = walk.look(tree, handle) else { return }
+    private func visit(_ handle: T.Handle, in parent: String = "", _ depth: Int, _ clip: CGRect?, _ indent: Int, _ walk: inout Walk) {
+        guard depth < 100, let facts = walk.look(tree, handle, in: parent) else { return }
         if let clip, let frame = facts.frame, !frame.intersects(clip) { walk.reading.offScreen += 1; return }
         guard let kind = Kind(facts) else {
             // An unknown role may still hold known elements.
@@ -137,20 +162,20 @@ public final class Reader<T: Tree> {
             // A sheet may reach outside its window, so it starts a clip of its own.
             childClip = facts.role == "AXScrollArea" ? (clip.map { $0.intersection(frame) } ?? frame) : frame
         }
-        let (children, total) = kind == .list && !walk.spend() ? ([], 0) : tree.children(handle, role: facts.role)
+        let (children, total) = kind == .list && !walk.spend() ? ([], 0) : walk.children(tree, handle, facts.role)
         let hidden = kind == .list ? max(0, total - children.count) : 0
         walk.reading.rowsHidden += hidden
         guard kind == .window || kind == .sheet || !line.label.isEmpty || hidden > 0 else {
-            children.forEach { visit($0, depth + 1, childClip, indent, &walk) }
+            children.forEach { visit($0, in: facts.role, depth + 1, childClip, indent, &walk) }
             return
         }
         if kind == .list { line.total = total; line.shown = children.count }
         emit(line, handle, facts, indent, &walk)
-        children.forEach { visit($0, depth + 1, childClip, indent + 1, &walk) }
+        children.forEach { visit($0, in: facts.role, depth + 1, childClip, indent + 1, &walk) }
     }
 
     private func descend(_ handle: T.Handle, _ facts: Facts, _ depth: Int, _ clip: CGRect?, _ indent: Int, _ walk: inout Walk) {
-        tree.children(handle, role: facts.role).shown.forEach { visit($0, depth + 1, clip, indent, &walk) }
+        walk.children(tree, handle, facts.role).shown.forEach { visit($0, in: facts.role, depth + 1, clip, indent, &walk) }
     }
 
     private func emit(_ line: Line, _ handle: T.Handle, _ facts: Facts, _ indent: Int, _ walk: inout Walk) {
@@ -168,7 +193,7 @@ public final class Reader<T: Tree> {
         // Forms often keep the label in an element of its own, and web pages do.
         if line.label.isEmpty && kind.hasValue { line.label = tree.label(for: handle) }
         if kind == .text || (kind == .heading && line.label.isEmpty) {
-            if case .text(let text)? = tree.value(handle) { line.label = text }
+            if case .text(let text)? = walk.value(tree, handle, facts.role) { line.label = text }
         }
         if kind == .row || (line.label.isEmpty && kind.labelFromInside) {
             var texts: [String] = []
@@ -176,7 +201,7 @@ public final class Reader<T: Tree> {
             if kind == .row { line.cells = texts }
             line.label = texts.joined(separator: " ")
         }
-        if facts.subrole == "AXSecureTextField" { line.flags.append("secure") } else if kind.hasValue { line.value = tree.value(handle) }
+        if facts.subrole == "AXSecureTextField" { line.flags.append("secure") } else if kind.hasValue { line.value = walk.value(tree, handle, facts.role) }
         if facts.focused { line.flags.append("focused") }
         if !facts.enabled { line.flags.append("disabled") }
         if facts.selected { line.flags.append("selected") }
@@ -186,8 +211,8 @@ public final class Reader<T: Tree> {
 
     private func gather(_ handle: T.Handle, _ role: String, _ depth: Int, _ texts: inout [String], _ inside: inout Inside, _ walk: inout Walk) {
         guard depth < 20 else { return }
-        for child in tree.children(handle, role: role).shown {
-            guard let facts = walk.look(tree, child) else { continue }
+        for child in walk.children(tree, handle, role).shown {
+            guard let facts = walk.look(tree, child, in: role) else { continue }
             guard let kind = Kind(facts) else { gather(child, facts.role, depth + 1, &texts, &inside, &walk); continue }
             if kind.isText || kind == .image {
                 let text = describe(child, facts, kind, &walk).0.label
@@ -236,6 +261,7 @@ public final class Reader<T: Tree> {
 
     /// Call when a window closed. Its refs become unknown and are not given out again.
     public func forget(window: T.Handle) {
+        asked[window] = nil
         entries.filter { $0.value.window == window }.forEach { drop($0.key, $0.value) }
     }
 
