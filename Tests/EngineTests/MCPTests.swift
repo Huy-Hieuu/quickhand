@@ -91,3 +91,17 @@ private func call(_ front: MCP, _ tool: String, _ arguments: String) -> String {
     h.recording = true
     #expect(h.reply.ok && !h.reply.text.contains("System Settings"))
 }
+
+@Test func theDoctorSaysWhenTheAppIsUnderTmp() {
+    var h = Health(accessibility: false, events: false, recording: false, locked: false, ownIdentity: true, signer: nil, app: "", policy: "p", directory: "d")
+    for path in ["/tmp/x/Quickhand.app", "/private/tmp/x/Quickhand.app"] {
+        h.app = path
+        #expect(h.reply.text.contains("location: NOT usable") && h.reply.text.contains("~/Applications"), "\(path)")
+        // Adding it from there is what does not work.
+        #expect(!h.reply.text.contains("not in the list yet"), "\(path)")
+    }
+    for path in ["/Applications/Quickhand.app", "/x/tmp/Quickhand.app", "/tmpx/Quickhand.app"] {
+        h.app = path
+        #expect(!h.reply.text.contains("location:") && h.reply.text.contains("not in the list yet"), "\(path)")
+    }
+}

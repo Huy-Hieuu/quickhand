@@ -34,13 +34,21 @@ public struct Health {
         return SecCertificateCopySubjectSummary(leaf) as String? ?? "a certificate without a name"
     }
 
+    /// macOS finds no app under /tmp, so one that runs there cannot be added in Accessibility.
+    var inTmp: Bool {
+        // Foundation takes /private off again when it resolves a path, but only for one that exists.
+        let real = URL(fileURLWithPath: app).resolvingSymlinksInPath().path
+        return real.hasSuffix(".app") && (real.hasPrefix("/tmp/") || real.hasPrefix("/private/tmp/"))
+    }
+
     public var reply: Reply {
         let who = ownIdentity ? "Quickhand" : "the app that the engine was started from, such as your terminal"
         func line(_ name: String, _ granted: Bool, _ why: String, _ pane: String) -> String {
             "\(name): " + (granted ? "granted" : "NOT granted, needed for \(why)\n  switch on: System Settings > Privacy & Security > \(pane) > \(who)"
-                + (ownIdentity ? "\n  not in the list yet: + there, then cmd+shift+G, then \(app)" : ""))
+                + (ownIdentity && !inTmp ? "\n  not in the list yet: + there, then cmd+shift+G, then \(app)" : ""))
         }
-        return Reply(ok: accessibility && events, text: [
+        let place = inTmp ? ["location: NOT usable, macOS cannot list an app under /tmp in Accessibility, and this one is \(app)\n  fix: quickhand stop, move or copy the app to ~/Applications or another folder outside /tmp, then add it in Accessibility"] : []
+        return Reply(ok: accessibility && events, text: (place + [
             line("accessibility", accessibility, "everything", "Accessibility"),
             line("key events", events, "typing with real keys", "Accessibility"),
             line("screen recording", recording, "look only, which gives images", "Screen & System Audio Recording"),
@@ -50,6 +58,6 @@ public struct Health {
             "signature: " + (signer.map { "\(quote($0)), a rebuild with the same one keeps the permissions" }
                              ?? "ad hoc, so a rebuild loses the permissions. To keep them, see docs/signing.md"),
             "apps: \(policy)", "sensitive actions: off", "files: \(directory)",
-        ].joined(separator: "\n"))
+        ]).joined(separator: "\n"))
     }
 }
