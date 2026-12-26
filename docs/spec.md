@@ -277,6 +277,7 @@ Neither is evidence of a person.
   The hardened runtime is on in both cases, so that no other program can load its code into the one that holds the grant.
 - **R41.** `quickhand doctor` reports each permission as granted or not, names the exact entry to enable, and never triggers a system prompt.
   The engine answers it, because the permissions are the engine's, and it says when they come from the program that started the engine instead.
+  It also says when the app is under `/tmp`, where macOS finds no app to list in Accessibility, and to move or copy it out.
 
 | System Settings entry | Binary | Needed for |
 |---|---|---|
