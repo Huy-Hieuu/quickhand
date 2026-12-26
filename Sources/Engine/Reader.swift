@@ -227,7 +227,13 @@ public final class Reader<T: Tree> {
         }
         if kind == .list { line.total = total; line.shown = children.count }
         emit(line, handle, facts, indent, &walk)
-        children.forEach { visit($0, in: facts.role, depth + 1, childClip, indent + 1, &walk) }
+        let at = walk.reading.lines.count - 1
+        for child in children {
+            let (lines, offScreen) = (walk.reading.lines.count, walk.reading.offScreen)
+            visit(child, in: facts.role, depth + 1, childClip, indent + 1, &walk)
+            // A web table gives all its rows, also the ones scrolled away.
+            if kind == .list, walk.reading.lines.count == lines, walk.reading.offScreen > offScreen { walk.reading.lines[at].shown -= 1 }
+        }
     }
 
     private func descend(_ handle: T.Handle, _ facts: Facts, _ depth: Int, _ clip: CGRect?, _ indent: Int, _ walk: inout Walk) {
@@ -342,7 +348,7 @@ public final class Reader<T: Tree> {
         let candidates = reading.lines.filter {
             $0.kind == old.kind && ($0.label == old.label || !old.identifier.isEmpty && entries[$0.ref]?.fingerprint.identifier == old.identifier)
         }
-        return .stale(Array(candidates.prefix(8)))
+        return .stale(candidates)
     }
 
     /// Whether the kept element no longer answers for itself.

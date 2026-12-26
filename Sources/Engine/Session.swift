@@ -97,16 +97,19 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
             guard let query = args.words.first, !query.isEmpty else { throw Failure(.bad_request, "find needs a text") }
             let (window, note) = try target(args)
             let reading = try read(window, changedOnly: true)
-            let lines = meter.clock(\.text) { Engine.find(query, role: args["role"], in: reading) }
+            let all = meter.clock(\.text) { Engine.find(query, role: args["role"], in: reading) }, lines = all.prefix(8)
             // "Not there" is only true of a whole window.
-            if lines.isEmpty, reading.stopped != nil { throw Failure(.timeout, "no match so far, and it may still exist: \(reading.footer)") }
-            return (lines.map { $0.text() } + ["(\(lines.count) shown of \(reading.footer))"] + (note.map { [$0] } ?? [])).joined(separator: "\n")
+            if lines.isEmpty, reading.stopped != nil { throw Failure(.timeout, "no match so far, and it may still exist: \(reading.footer). Find it again, or see REF for one part of the window") }
+            let count = all.isEmpty ? "no match" : all.count > lines.count ? "\(lines.count) of \(all.count) matches" : all.count == 1 ? "1 match" : "\(all.count) matches"
+            let more = all.isEmpty && reading.rowsHidden + reading.offScreen > 0 ? ["Only what is on screen was searched, act scroll shows more."] : []
+            return (lines.map { $0.text() } + ["(\(count) in \(reading.footer))"] + more + (note.map { [$0] } ?? [])).joined(separator: "\n")
         default: throw Failure(.bad_request, "unknown verb, use apps, see, find, act, wait or look")
         }
     }
 
     private func apps() throws -> String {
-        try desktop.apps().filter(policy().reads).map { "app \(quote($0.name)) \(quote($0.bundle)) pid=\($0.pid)" }.joined(separator: "\n")
+        let apps = try desktop.apps().filter(policy().reads)
+        return apps.isEmpty ? "(no apps: none that may be read has a window)" : apps.map { "app \(quote($0.name)) \(quote($0.bundle)) pid=\($0.pid)" }.joined(separator: "\n")
     }
 
     private func see(_ args: Arguments, _ client: String) throws -> String {
@@ -116,7 +119,8 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
         // shortcut: past 64 clients the others get one full block again, evict by age if that ever shows
         if shown[client] == nil && shown.count >= 64 { shown = [:] }
         shown[client, default: [:]][window] = reading.lines
-        let text = meter.clock(\.text) { before == nil || args["all"] != nil ? block(reading) : diff(from: before!, to: reading) }
+        var text = meter.clock(\.text) { before == nil || args["all"] != nil ? block(reading) : diff(from: before!, to: reading) }
+        if reading.lines.count == 1, reading.stopped == nil { text += "\nNothing in this window can be read as text, look gives an image." }
         return note.map { $0 + "\n" + text } ?? text
     }
 
@@ -162,26 +166,27 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
         case .stale(let lines):
             throw Failure(.stale, staleReason(ref, lines))
         case .unknown: throw Failure(.not_found, "no such ref, refs come from see and find")
-        case .noAnswer: throw Failure(.app_not_responding, "try again")
+        case .noAnswer: throw Failure(.app_not_responding, "the app did not answer, try again")
         }
     }
 
     func staleReason(_ ref: String, _ like: [Line]) -> String {
-        "\(ref) is gone or changed, " + (like.isEmpty ? "nothing looks like it now" : "these look like it now:\n" + like.map { $0.text() }.joined(separator: "\n"))
+        "\(ref) is gone or changed, " + (like.isEmpty ? "nothing looks like it now, see the window again" : "these look like it now:\n" + like.prefix(8).map { $0.text() }.joined(separator: "\n"))
+            + (like.count > 8 ? "\n(8 of \(like.count), see the window for all)" : "")
     }
 
     /// Asks the policy about the app a window belongs to, before the window is asked for anything (R31, R32).
     func inScope(_ window: T.Handle, toOperate: Bool = false) throws -> App {
-        guard let app = desktop.owner(of: window) else { throw Failure(.not_found, "its app is gone") }
+        guard let app = desktop.owner(of: window) else { throw Failure(.not_found, "its app is gone, see with nothing lists the apps") }
         return try inScope(app, toOperate: toOperate)
     }
 
     @discardableResult
     func inScope(_ app: App, toOperate: Bool = false) throws -> App {
         let policy = try policy()
-        if policy.denies(app) { throw Failure(.out_of_scope, "\(quote(app.name)) is never read or operated") }
+        if policy.denies(app) { throw Failure(.out_of_scope, "\(quote(app.name)) is never read or operated, a person has to do that part") }
         guard toOperate ? policy.operates(app) : policy.reads(app) else {
-            throw Failure(.out_of_scope, "\(quote(app.name)) is not in the scope that the person at this Mac wrote into policy.txt")
+            throw Failure(.out_of_scope, "\(quote(app.name)) is not in the scope that the person at this Mac wrote into policy.txt, so ask them")
         }
         return app
     }
@@ -196,7 +201,7 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
     func read(_ window: T.Handle, from: T.Handle? = nil, changedOnly: Bool = false) throws -> Reading {
         let reading = changedOnly ? reader.readChanges(window: window) : reader.read(window: window, from: from)
         try permitted()
-        if reading.lines.isEmpty { throw Failure(reading.stopped == nil ? .no_tree : .app_not_responding, "the window gave no elements") }
+        if reading.lines.isEmpty { throw reading.stopped == nil ? Failure(.no_tree, "the window gave no elements, look gives an image") : Failure(.app_not_responding, "the app did not answer, try again") }
         return reading
     }
 
@@ -204,7 +209,7 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
     func apps(_ name: String) throws -> [App] {
         let wanted = name.lowercased()
         let matches = desktop.apps().filter { $0.name.lowercased() == wanted || $0.bundle.lowercased() == wanted || String($0.pid) == wanted }
-        if matches.isEmpty { throw Failure(.not_found, "no running app \(quote(name)) with a window, see: quickhand apps") }
+        if matches.isEmpty { throw Failure(.not_found, "no running app \(quote(name)) with a window, see with nothing lists the apps") }
         return matches
     }
 
@@ -222,15 +227,15 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
 
     /// The window a read is about. A read never fails because there are several (R9), it says which one it took.
     func target(_ args: Arguments) throws -> (T.Handle, String?) {
-        guard let name = args["app"] else { throw Failure(.bad_request, "--app is missing, see: quickhand apps") }
+        guard let name = args["app"] else { throw Failure(.bad_request, "the app is missing, see with nothing lists the apps") }
         try permitted()
         let matches = try appsToRead(name), app = matches[0]
         try inScope(app)
-        guard let windows = desktop.windows(of: app) else { throw Failure(.app_not_responding, "try again") }
+        guard let windows = desktop.windows(of: app) else { throw Failure(.app_not_responding, "the app did not answer, try again") }
         prune()
         var notes: [String] = []
         if matches.count > 1 { notes.append("\(matches.count) apps match, this is pid=\(app.pid), others: " + matches.dropFirst().map { "pid=\($0.pid)" }.joined(separator: " ")) }
-        guard !windows.isEmpty else { throw Failure(.not_found, "the app has no window") }
+        guard !windows.isEmpty else { throw Failure(.not_found, "the app has no window, a menu item may open one") }
         guard args["window"] != nil || windows.count > 1 else { return (windows[0], notes.first) }
 
         let named = windows.compactMap { handle in reader.name(window: handle).map { (handle, $0) } }
@@ -287,6 +292,6 @@ struct Arguments {
 
     func only(_ count: Int, _ names: Set<String>) throws {
         if words.count > count { throw Failure(.bad_request, "too many words, quote a text with spaces") }
-        if let odd = options.keys.first(where: { !names.contains($0) }) { throw Failure(.bad_request, "\(verb) has no option \(quote("--" + odd))") }
+        if let odd = options.keys.first(where: { !names.contains($0) }) { throw Failure(.bad_request, "\(verb) has no option \(quote("--" + odd)), it has: " + (names.isEmpty ? "none" : names.sorted().map { "--" + $0 }.joined(separator: ", "))) }
     }
 }

@@ -24,7 +24,7 @@ public func diff(from old: [Line], to reading: Reading) -> String {
     return full.utf8.count < text.utf8.count ? full : text
 }
 
-/// The best matches first, at most 8 (R17).
+/// All matches, the best first. A reply shows 8 of them (R17).
 public func find(_ query: String, role: String? = nil, in reading: Reading) -> [Line] {
     let wanted = query.lowercased()
     func score(_ line: Line) -> Int {
@@ -42,5 +42,5 @@ public func find(_ query: String, role: String? = nil, in reading: Reading) -> [
         return best == 0 ? 0 : best * 2 + (line.kind.isText || line.kind.isContainer && line.kind != .row ? 0 : 1)
     }
     return reading.lines.map { ($0, score($0)) }.filter { $0.1 > 0 }.enumerated()
-        .sorted { ($1.element.1, $0.offset) < ($0.element.1, $1.offset) }.prefix(8).map(\.element.0)
+        .sorted { ($1.element.1, $0.offset) < ($0.element.1, $1.offset) }.map(\.element.0)
 }

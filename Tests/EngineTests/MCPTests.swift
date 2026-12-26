@@ -43,6 +43,7 @@ private func call(_ front: MCP, _ tool: String, _ arguments: String) -> String {
     }
     for tool in ["approve", "stop", "serve", "doctor"] { #expect(call(m, tool, "{}") == "error -32602") }
     #expect(call(front(false), "see", "{}") == "failed see")
+    #expect(call(m, "see", #"{"approve":"x"}"#) == "failed bad_request see has no argument \"approve\", it has: all, app, ref, window")
 }
 
 @Test func anImageTravelsAsAnImage() {

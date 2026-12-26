@@ -9,7 +9,7 @@ import Testing
     #expect(stable(reply.text) == """
     step 1 ok via=ax
     step 2 refused class=send
-    would press button "Send" in "Invoice 0042" ("Ledger"), and sensitive actions are off
+    would press button "Send" in "Invoice 0042" ("Ledger"), and sensitive actions are off. A person has to do this step.
     (1 more not run)
     ~ \(amount) field "Amount" ="then"
     ~ \(send) button "Send"

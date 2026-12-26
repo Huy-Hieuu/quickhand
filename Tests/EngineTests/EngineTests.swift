@@ -329,6 +329,20 @@ func stable(_ s: String) -> String { s.replacing(#/, \d+ ms\)/#, with: ")") }
     #expect(Reader(t).read(window: t.add("AXWindow", "W", [field, named])).lines.map(\.label) == ["W", "Amount", "Own"])
 }
 
+/// A web table names all its rows, and only those inside the window are lines.
+@Test func rowsOutsideTheWindowAreNotCountedAsShown() {
+    let t = FakeTree()
+    let rows = (0..<5).map { i in
+        let row = t.add("AXRow", "", [text(t, "Row \(i)")])
+        t.nodes[row]!.facts.frame = CGRect(x: 0, y: 40 * i, width: 100, height: 20)
+        return row
+    }
+    let table = t.add("AXTable", "Lines", rows), window = t.add("AXWindow", "W", [table])
+    t.nodes[window]!.facts.frame = CGRect(x: 0, y: 0, width: 100, height: 100)
+    let reading = Reader(t).read(window: window)
+    #expect(reading.lines[1].text().hasSuffix("list \"Lines\" 3 of 5 rows shown") && reading.lines.count == 5 && reading.offScreen == 2)
+}
+
 @Test func findRanks() {
     let t = FakeTree()
     let w = t.add("AXWindow", "W", ["Resend", "Send later", "Send", "Please send"].map { t.add("AXButton", $0) } + [text(t, "Send")])
@@ -336,7 +350,7 @@ func stable(_ s: String) -> String { s.replacing(#/, \d+ ms\)/#, with: ")") }
     #expect(find("send", in: reading).map { "\($0.kind.rawValue) \($0.label)" } == ["button Send", "text Send", "button Send later", "button Please send", "button Resend"])
     #expect(find("send", role: "text", in: reading).count == 1)
     let many = Reader(t).read(window: t.add("AXWindow", "W", (0..<20).map { text(t, "x\($0)") }))
-    #expect(find("x", in: many).count == 8)
+    #expect(find("x", in: many).count == 20)
 }
 
 @Test func quotingHoldsForAnyText() {

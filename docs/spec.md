@@ -102,14 +102,15 @@ The format is defined in `design.md`, D8.
   When the full block is shorter, the full block is returned.
   `--all` returns the full block.
   A diff with no change is one line.
-- **R17.** `find` returns at most 8 lines, best match first, in the same line format.
-  When nothing matched and the walk stopped early, the answer is `timeout` and never "0 shown", because the element may exist.
+- **R17.** `find` returns at most 8 lines, best match first, in the same line format, and says how many matched.
+  When nothing matched, the answer says "no match", and that rows or parts off screen were not searched when there are any.
+  When the walk stopped early as well, the answer is `timeout` and never "no match", because the element may exist.
 
 ### 3.5 Refs
 
 - **R18.** The same element keeps the same ref for as long as the engine lives and the element exists.
 - **R19.** A ref is checked on every use with a read of its handle and a comparison of its fingerprint (role, identifier, label, never the value).
-- **R20.** A dead handle, or one whose fingerprint changed, returns `stale` with up to 8 lines that look like it, each with its own ref.
+- **R20.** A dead handle, or one whose fingerprint changed, returns `stale` with up to 8 lines that look like it, each with its own ref, and their number when there are more.
   A ref is never moved to another element, not even to a single match (see `design.md`, D5).
 - **R21.** The engine never acts on a ref it could not verify.
 
@@ -175,6 +176,8 @@ Only a menu path ends at `then`, `expect` or a word with two dashes.
 ### 3.7 Errors
 
 - **R30.** An error is one line: a code from a closed list, then a short plain reason, then the next useful call when there is one.
+  That hint is a fixed text of the engine and never a text from the screen, and it uses words that the command line and MCP share.
+  Where only a person can go on, it says so.
 
 Codes: `no_permission`, `screen_locked`, `out_of_scope`, `not_found`, `stale`, `ambiguous`, `refused`, `needs_permission`, `timeout`, `app_not_responding`, `no_tree`, `bad_request`.
 

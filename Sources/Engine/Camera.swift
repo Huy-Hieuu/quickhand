@@ -86,7 +86,7 @@ extension Session {
                     region = its
                 case .stale(let lines): throw Failure(.stale, staleReason(ref, lines))
                 case .unknown: throw Failure(.not_found, "no such ref, refs come from see and find")
-                case .noAnswer: throw Failure(.app_not_responding, "try again")
+                case .noAnswer: throw Failure(.app_not_responding, "the app did not answer, try again")
                 }
             }
             return (frame, facts.title.isEmpty ? facts.description : facts.title, region, try secrets(in: window))

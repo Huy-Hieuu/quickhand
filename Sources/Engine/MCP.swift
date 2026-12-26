@@ -51,33 +51,35 @@ public final class MCP {
     // MARK: Tools
 
     static let tools: [[String: Any]] = {
-        let text = ["type": "string"], app = ["type": "string", "description": "name, bundle id or pid"], window = ["type": "string", "description": "title or ref, default the main one"]
-        func tool(_ name: String, _ description: String, _ properties: [String: Any], _ required: [String], reads: Bool = true) -> [String: Any] {
-            ["name": name, "description": description, "annotations": ["readOnlyHint": reads],
-             "inputSchema": ["type": "object", "properties": properties, "required": required, "additionalProperties": false]]
+        let text = ["type": "string"], app = ["type": "string", "description": "name, bundle id or pid"], window = ["type": "string", "description": "title or ref"]
+        // Every session pays for this list. An argument that is not in it is refused by `words`, so the schema does not say that again.
+        func tool(_ name: String, _ description: String, _ properties: [String: Any], _ required: [String] = [], reads: Bool = true) -> [String: Any] {
+            var schema: [String: Any] = ["type": "object", "properties": properties]
+            if !required.isEmpty { schema["required"] = required }
+            return ["name": name, "description": description, "annotations": ["readOnlyHint": reads], "inputSchema": schema]
         }
         return [
             tool("see", "A window as lines `ref role \"label\" =value state`, or only what changed since you last saw it. With ref: that element. With nothing: the running apps.",
-                 ["app": app, "window": window, "ref": text, "all": ["type": "boolean", "description": "the whole window again, or the whole text of ref"]], []),
+                 ["app": app, "window": window, "ref": text, "all": ["type": "boolean", "description": "the whole window again, or the whole text of ref"]]),
             tool("find", "The best matches for a text, as the same lines.", ["text": text, "app": app, "window": window, "role": text], ["text", "app"]),
             tool("act", """
-            Up to 16 steps in order. Stops at the first that is not ok. Replies with a verdict per step and what changed. A step is a list of words:
+            Up to 16 steps in order, up to the first that is not ok. Replies with a verdict per step and what changed. A step is a list of words:
             ["press",REF] ["set",REF,VALUE] (on/off for a box) ["select",REF] ["type",REF,TEXT] ["key",REF,"cmd+a"] ["scroll",REF,"down","2"] ["menu",APP,"File","Export..."]
-            It may go on with "expect" and: REF,"enabled" | REF,"disabled" | REF,"gone" | REF,"value",TEXT | REF,"value~",PART | "exists",TEXT | "window",TITLE
+            It may go on with "expect" and: REF,"enabled"|"disabled"|"gone" or REF,"value",TEXT or REF,"value~",PART or "exists",TEXT or "window",TITLE
             and with "--limit",MS. If a web field ignores typed text: ["type",REF,TEXT,"--via","event"].
             Sensitive steps (send, delete, pay, passwords, return) are refused. After failed or unverified, see the window before you repeat anything.
             """, ["steps": ["type": "array", "minItems": 1, "maxItems": 16, "items": ["type": "array", "items": text]]], ["steps"], reads: false),
             tool("wait", "Until something holds, then what changed. for: the words after \"expect\" in act.",
                  ["for": ["type": "array", "items": text], "app": app, "window": window, "limit_ms": ["type": "integer", "maximum": 10000]], ["for"]),
             tool("look", "An image of a window or of ref. Costs far more than see: only for what text cannot say, such as a drawing or an unlabeled icon.",
-                 ["app": app, "window": window, "ref": text], []),
+                 ["app": app, "window": window, "ref": text]),
         ]
     }()
 
     /// The command line for a tool call. Values travel as words of their own, so a text can never become an option.
     private static func words(_ tool: String, _ arguments: [String: Any]) throws -> [String] {
         let schema = tools.first { $0["name"] as? String == tool }!["inputSchema"] as! [String: Any], known = schema["properties"] as! [String: Any]
-        if let odd = arguments.keys.sorted().first(where: { known[$0] == nil }) { throw Bad(reason: "\(tool) has no argument \(quote(odd))") }
+        if let odd = arguments.keys.sorted().first(where: { known[$0] == nil }) { throw Bad(reason: "\(tool) has no argument \(quote(odd)), it has: \(known.keys.sorted().joined(separator: ", "))") }
         func string(_ name: String) throws -> String? {
             guard let value = arguments[name], !(value is NSNull) else { return nil }
             guard let text = value as? String else { throw Bad(reason: "\(name) has to be a string") }

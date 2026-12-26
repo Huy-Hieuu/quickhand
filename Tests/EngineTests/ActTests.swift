@@ -72,7 +72,7 @@ final class Office {
 
 @Test func menusAreNotOpenedOnTheScreen() {
     let o = Office()
-    #expect(o.ask("act", "press", o.ref("Currency")).text == "step 1 refused its menu would open on the screen")
+    #expect(o.ask("act", "press", o.ref("Currency")).text == "step 1 refused its menu would open on the screen, set may work on a web page")
     #expect(o.i.t.did.isEmpty)
 }
 
@@ -90,7 +90,7 @@ final class Office {
         let ref = (1...40).map { "e\($0)" }.first { if case .found(handle, _, _) = refs.resolve($0) { true } else { false } }!
         let reply = o.ask("act", "press", ref)
         #expect(!reply.ok && reply.text.hasPrefix("step 1 refused class="), "\(reply.text)")
-        #expect(reply.text.hasSuffix(" in \"Invoice 0042\" (\"Ledger\"), and sensitive actions are off"))
+        #expect(reply.text.hasSuffix(" in \"Invoice 0042\" (\"Ledger\"), and sensitive actions are off. A person has to do this step."))
     }
     let secret = o.ask("act", "set", o.ref("Passcode"), "hunter22")
     #expect(secret.text.contains("class=secure\nwould set field \"Passcode\" to a text of 8 characters in"))
@@ -113,7 +113,7 @@ final class Office {
     #expect(o.ask("see", amount).ok)
     o.policy = "allow org.example.other"
     for args in [["see", amount], ["see", "--app", "ledger"], ["find", "x", "--app", "7"]] { #expect(o.session.answer(args, client: "a").text.hasPrefix("out_of_scope ")) }
-    #expect(o.ask("apps").text == "")
+    #expect(o.ask("apps").text == "(no apps: none that may be read has a window)")
 }
 
 @Test func passwordManagersAreNeverTouched() {
