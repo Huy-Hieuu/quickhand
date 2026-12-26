@@ -62,10 +62,11 @@ All commands are in [docs/usage.md](docs/usage.md).
 ## How it works
 
 ```mermaid
-flowchart LR
+flowchart TB
     agent["AI agent"] -->|MCP| engine
     shell["Terminal or script"] -->|command line| engine
     subgraph engine["quickhand engine, one process on your Mac"]
+        direction LR
         gate["1. Policy: is this allowed?"] --> act["2. Read or act"] --> check["3. Check what changed"]
     end
     engine <-->|macOS Accessibility| app["Mac app, in the background"]
