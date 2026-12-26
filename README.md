@@ -1,122 +1,146 @@
 # quickhand
 
-A computer-use engine for AI agents on macOS.
-It reads and operates apps through the accessibility tree, in the background, with short text replies instead of screenshots.
+**quickhand lets an AI agent read and operate Mac apps in the background, while you keep using your Mac.**
 
-## Status
+An agent that works on your Mac should not get in your way, and should not say "done" when nothing happened.
+quickhand uses the names, values and buttons that macOS already offers to screen readers, so it needs neither your mouse nor a screenshot for every look.
+After each step it checks the window and tells the agent what really changed.
 
-Early: it reads, and it can press, set, select, type, send keys, scroll and choose menu items, up to 16 steps per call, in the apps you allow.
-Those actions are tested against stand-ins only, and have not run on a live window yet.
-`./build.sh` builds `.build/Quickhand.app`, and the `quickhand` binary inside it is both the engine and its command line client.
-The engine needs the Accessibility permission, and a rebuild loses it unless you sign with a certificate of your own, see `docs/signing.md`.
-`quickhand doctor` says what it has and what to switch on, and never opens a prompt.
-`quickhand look --app TextEdit --out image.png` gives an image when the text is not enough. Password fields are black in it, and it needs the Screen Recording permission.
-For an MCP client the command is `quickhand mcp`, with the tools `see`, `find`, `act`, `wait` and `look`.
+<!-- PLACEHOLDER: replace docs/images/demo.svg with the recording of docs/demo.md before this is merged. -->
+![Placeholder for the demo: an agent fills in an invoice form behind the terminal, and is refused when it tries to delete a line](docs/images/demo.svg)
 
-```
-quickhand see --app TextEdit
-quickhand find "Save" --app TextEdit
-quickhand act press e12
-quickhand act set e5 "12.50" expect e8 enabled then menu TextEdit "File" "Export as PDF..."
-```
+**Measured so far:** a command gets its answer from the running engine in 6.9 ms (median of 60 runs, [raw data](bench/results/2026-12-25-client-start/startup.json)).
+That is the overhead of quickhand alone, without reading a window.
+The comparison with other tools on live windows [is not published yet](#results).
 
-An action needs your permission per app: a line `allow com.apple.TextEdit` in `~/Library/Application Support/quickhand/policy.txt`.
-Once that file has an `allow` line, only the listed apps can be read, too.
-Sending, submitting, deleting, paying, unlabeled buttons, password fields, Return and unknown shortcuts are refused, and nothing turns them on yet.
-This guards against a mistaken agent, not against hostile software running as you, see `docs/design.md`, D12.
-Every action is logged in `actions.jsonl` next to that file, without typed text.
+Status: early, version 0.1.0. Free to use under the MIT license.
 
-What exists today:
+## Start in 3 steps
 
-- `docs/research.md`: how nine existing projects work, read from their source, and what could be measured so far.
-- `docs/design.md`: the architecture, each decision with its reason, its cost and what would reverse it.
-- `docs/speed.md`: where the time of a read goes, and how close a read is to the least it can cost.
-- `docs/signing.md`: how to keep the permission across rebuilds.
-- `docs/spec.md`: the interface, the target numbers, the benchmark plan and the results that would prove the design wrong.
-- `Sources/`: the engine and the client. `./test.sh` runs every test, with no permission needed.
-- `bench/`: two small measurement scripts and their raw results.
-- `bench/fixtures/`: our own test apps (a form, a 5,000 row list, a simulated user's window), each logging what really happened to it.
-  `python3 bench/tests/test_fixtures.py` builds and checks them, with no permission needed.
-- `bench/fixtures/web/`: the form once more as a web page in Electron, which ignores a value written from outside.
-- `bench/fixtures/browser.sh`: a pinned test browser for the same page, with an empty profile.
-- `bench/tasks.py`: scripted tasks that act on those windows, judged from their logs.
-- `bench/compare.py` and `bench/idioms.py`: the same tasks done by every tool in its own best way, counting calls and bytes.
-- `bench/background.py`: whether the work gets done and the person is left alone while they type. It takes the keyboard while it runs.
-- `bench/changes.py`: whether an app reports every change, which decides if a read may ask only for what changed. That is built and off.
-- `bench/images.py`: the time and the bytes of an image of one window, for every tool that can give one.
-- `bench/look.py`: whether secret fields are black in an image, and whether a covered window can be seen.
-- `bench/run.py` and `bench/tools.py`: the benchmark harness and one adapter per compared tool, see "Run the read-only measurement".
+You need an Apple silicon Mac with macOS 15 or later and Apple's command line tools (`xcode-select --install`).
 
-No claim of speed or token savings is made yet.
-Reading, the diff and find have worked on a live window, in a first run on a Mac that was busy with other work.
-That run did not show the lead over the best other tool that the design aims for.
-No numbers from it are published: public numbers come only from a quiet machine, and that run is still to be done.
-Check X1 of `docs/spec.md`, whether the engine process pays for itself, is open for the same reason.
-
-## Run the read-only measurement
-
-It reads two windows of our own fixture apps and nothing else.
-It never types, clicks or takes a screenshot.
-
-You need an Apple silicon Mac with macOS 15 or later, the command line tools (`xcode-select --install`), and Python 3.9 or later.
-The terminal app you use needs the Accessibility permission: System Settings, Privacy & Security, Accessibility.
-Quit and reopen the terminal after giving it.
-The screen has to be unlocked.
-If it locks during the run, the harness waits and repeats what the lock touched.
-For numbers worth keeping, close everything else and leave the Mac alone until it ends.
-
-1. Get the source, as a clone or as a tarball.
+**1. Build it.**
 
 ```
 git clone https://github.com/Huy-Hieuu/quickhand.git && cd quickhand
+./build.sh
 ```
 
-```
-curl -L https://github.com/Huy-Hieuu/quickhand/archive/refs/heads/main.tar.gz | tar xz && cd quickhand-main
-```
-
-2. Build everything and check the permission.
-   It has to print `"accessibility":true` and `"screen_locked":false`.
+**2. Give it permission.** `doctor` says what is missing and where to switch it on. It never opens a prompt.
 
 ```
-./build.sh && ./bench/fixtures/build.sh && .build/fixtures/QHForm.app/Contents/MacOS/QHForm preflight
+.build/Quickhand.app/Contents/MacOS/quickhand doctor
 ```
 
-3. Run quickhand only: through the CLI, over a kept connection, and as a fresh process per call.
+Then name the apps it may operate, one line per app. Without such a line it can read apps and operate none.
 
 ```
-python3 bench/run.py --name quickhand-read --read-only --tools quickhand
+echo 'allow com.apple.TextEdit' >> "$HOME/Library/Application Support/quickhand/policy.txt"
 ```
 
-4. Get the other tools at pinned versions into `.build/tools`, then run all of them.
-   Two of them are built from source and need `cargo`. Without it they are skipped and listed as not measured.
+**3. Connect your agent.** Add this to the settings of any MCP client, with the full path of your copy:
+
+```json
+{
+  "mcpServers": {
+    "quickhand": {
+      "command": "/path/to/quickhand/.build/Quickhand.app/Contents/MacOS/quickhand",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+No agent at hand? Open TextEdit and try it from the terminal:
 
 ```
-./bench/get_tools.sh
-python3 bench/run.py --name all-read --read-only
+.build/Quickhand.app/Contents/MacOS/quickhand see --app TextEdit
 ```
 
-For a first look, add `--reps 20 --warmup 3 --cold 3`.
-The harness opens and closes the fixture windows by itself, behind the window you use.
-To see them on their own: `open -g .build/fixtures/QHForm.app` and `open -g .build/fixtures/QHList.app`.
+All commands are in [docs/usage.md](docs/usage.md).
 
-Results land in `bench/results/<date>-<name>/`: `summary.md` has the tables, `ops.jsonl` one line per repetition, and `meta.json` the versions and everything that was not measured.
-The tools take turns within every repetition, so a busy moment hits all of them.
-Compare numbers only within one run, never with numbers saved from another.
-Rows are written as they happen, so a killed run keeps them.
-A failed row carries the start of what the tool answered.
-A call over 10 s is recorded as too slow and that operation is dropped for that tool (`--limit`).
-A tool spends at most 60 s on one operation of one fixture and then keeps the repetitions it has (`--budget`).
+## How it works
 
-## Aims
+```mermaid
+flowchart LR
+    agent["AI agent"] -->|MCP| engine
+    shell["Terminal or script"] -->|command line| engine
+    subgraph engine["quickhand engine, one process on your Mac"]
+        gate["1. Policy: is this allowed?"] --> act["2. Read or act"] --> check["3. Check what changed"]
+    end
+    engine <-->|macOS Accessibility| app["Mac app, in the background"]
+    policy["policy.txt, written by you"] --> engine
+    engine --> log["actions.jsonl, a log of every action"]
+```
 
-- Fast: a window read in tens of milliseconds from a warm engine.
-- Light: one small process that does nothing while nothing happens.
-- Frugal: a reply to an action carries what changed, so the agent needs fewer calls and fewer tokens.
-- Quiet: no focus change, no pointer move, no lost keystroke for the person using the Mac.
-- Safe: reading is free inside a stated scope; sending, deleting, buying and password fields stay off until the system can prove that a person approved; text on screen is data and never an instruction.
-- Small: an engine one person can read.
+The agent sees a window as short lines, each with a name it can act on.
+After an action it gets a verdict and only the lines that changed:
+
+```
+$ quickhand act set e8 "12.50"
+step 1 ok via=ax
+~ e8 field "Amount" ="12.50"
+(1 changed, 0 added, 0 removed, 33 elements, 31 ms)
+```
+
+This example shows the format. Its time is not a benchmark.
+
+There are five tools: `see` (read a window), `find` (look for an element), `act` (up to 16 steps in one call), `wait` (until something is true) and `look` (an image, when the text is not enough).
+
+## What makes it safe
+
+- **You choose the apps.** It operates only apps that you listed, and from the first one you list it reads only those, too. Password managers, Keychain and System Settings are always off limits.
+- **Risky steps are refused.** Send, submit, delete, pay, password fields, Return and buttons without a label are refused, and no setting turns them on.
+- **It does not guess.** If a button changed or disappeared, the step stops. It never moves on to a similar one, and it never repeats a step with an unclear result.
+- **Every action is logged first.** No log entry, no action. Typed text is left out of the log.
+- **Secrets stay hidden.** The value of a password field is never read, and the field is black in images.
+- **It opens no network connection.** Your AI client does: what the agent reads goes to the model you connected.
+
+Tests cover these rules, in [ActTests](Tests/EngineTests/ActTests.swift) and [LookTests](Tests/EngineTests/LookTests.swift).
+They guard against an agent that is wrong or was misled by text on the screen.
+They do not protect a Mac that already runs hostile software. The full reasoning is in [docs/design.md](docs/design.md), D12.
+
+## Results
+
+| What was measured | Median | 95th percentile | Runs | Raw data |
+|---|---|---|---|---|
+| Start the client, ask the engine, get a refusal | 6.9 ms | 9.1 ms | 60 | [startup.json](bench/results/2026-12-25-client-start/startup.json) |
+| The same, for the list of running apps | 13.2 ms | 17.0 ms | 60 | [startup.json](bench/results/2026-12-25-client-start/startup.json) |
+| **PLACEHOLDER: reading and acting on live windows, next to other tools** | pending | pending | pending | pending |
+
+How it was measured: each command was timed from start to exit by [bench/startup.py](bench/startup.py), taking turns, after 3 warm-up rounds.
+The file holds every single run, but not how busy the Mac was, so read these as a size and not as a record.
+
+The live comparison will come from a Mac that nobody uses during the run, with every tool on the same test window, and success judged by the log of the test app and not by what a tool says.
+Results where quickhand loses will be in it too.
+You can run it yourself: [docs/benchmark.md](docs/benchmark.md).
+
+## Limits
+
+- Mac only, and built from source. There is no download yet.
+- Sending, submitting, deleting and paying do not work yet, by design. Approval by Touch ID is written and switched off until it is proven on a real Mac.
+- It cannot choose from a pop-up menu, drag and drop, or act in a window that offers no accessibility information.
+- Some apps may ignore keys that are sent to them in the background. This is not measured yet.
+- quickhand never brings an app to the front on purpose, but an app can come forward by itself. Then quickhand puts yours back and says so.
+- Finding risky buttons by their label is a guard rail and not a proof: a button that sends and is called "Go" is not recognised.
+- A rebuild loses the permission unless you [sign with your own certificate](docs/signing.md).
+
+## Documentation
+
+| Page | For |
+|---|---|
+| [Usage](docs/usage.md) | Every command, the policy file, the log |
+| [Demo](docs/demo.md) | The script of the recording, to repeat it yourself |
+| [Benchmark](docs/benchmark.md) | How to measure, and what each script does |
+| [Design](docs/design.md) | Each decision with its reason, its cost and what would reverse it |
+| [Specification](docs/spec.md) | Numbered requirements, targets, and results that would prove the design wrong |
+| [Speed](docs/speed.md) | Where the time of a read goes |
+| [Research](docs/research.md) | How nine similar projects work, from their source |
+| [Signing](docs/signing.md) | How to keep the permission after a rebuild |
+
+Working on the code: `./test.sh` runs every test and needs no permission.
+The engine is plain Swift with no third party packages.
 
 ## License
 
-MIT, see `LICENSE`.
+MIT, see [LICENSE](LICENSE).

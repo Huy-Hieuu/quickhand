@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 360" role="img" aria-label="Placeholder: the demo recording goes here">
+  <rect x="2" y="2" width="956" height="356" rx="12" fill="#f6f8fa" stroke="#8c959f" stroke-width="2" stroke-dasharray="10 8"/>
+  <text x="480" y="172" text-anchor="middle" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="28" fill="#1f2328">PLACEHOLDER: demo recording goes here</text>
+  <text x="480" y="212" text-anchor="middle" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="18" fill="#59636e">Script: docs/demo.md</text>
+</svg>
