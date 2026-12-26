@@ -62,7 +62,9 @@ The exact rules are in [spec.md](spec.md), section 3.
 - **Screen Recording** is needed for `look` only.
 
 `quickhand doctor` names both entries in System Settings.
-A rebuild loses them unless you sign with a certificate of your own, see [signing.md](signing.md).
+The app must not lie under `/tmp` or `/private/tmp`: macOS does not find it there, and adding it to the list shows nothing.
+Clone the repository somewhere else, or copy `Quickhand.app` to `~/Applications` and use that copy.
+A rebuild loses the permissions unless you sign with a certificate of your own, see [signing.md](signing.md).
 
 ## The policy file
 

@@ -19,7 +19,7 @@ Status: early, version 0.1.0. Free to use under the MIT license.
 
 You need an Apple silicon Mac with macOS 15 or later and Apple's command line tools (`xcode-select --install`).
 
-**1. Build it.**
+**1. Build it**, in a folder of your own such as your home folder, and not under `/tmp`: macOS does not list an app from there in the Accessibility settings.
 
 ```
 git clone https://github.com/Huy-Hieuu/quickhand.git && cd quickhand
@@ -31,6 +31,9 @@ git clone https://github.com/Huy-Hieuu/quickhand.git && cd quickhand
 ```
 .build/Quickhand.app/Contents/MacOS/quickhand doctor
 ```
+
+If Quickhand does not show up in the Accessibility list after you add it, check that the app is not under `/tmp`.
+A copy of `Quickhand.app` in `~/Applications` works too. Then use the path of that copy in every command and in step 3.
 
 Then name the apps it may operate, one line per app. Without such a line it can read apps and operate none.
 
