@@ -1,12 +1,12 @@
 # Design
 
-Status: the engine can read, it cannot act yet.
+Status: the engine reads, acts, and gives images. Sensitive steps are switched off (D12).
 Evidence for every choice is in `research.md`.
 Numbers the design must reach, and the results that would prove it wrong, are in `spec.md`.
 
 ## The goal in one paragraph
 
-An agent on a Mac should be able to read an app window and act in it through the accessibility tree, in the background, with a reply that is short enough to cost few tokens and complete enough that no second call is needed.
+An agent on a Mac should be able to read an app window and act in it through the accessibility tree, in the background, with a reply that is complete enough that no second call is needed.
 It should do so without taking the user's focus, cursor or keystrokes.
 It must stop and ask before sending, deleting, buying or typing a password.
 The engine must stay small enough for one person to read.
@@ -252,6 +252,7 @@ Rules.
   Refs replace them.
 
 **Why.** The earlier hint: 2,829 bytes against 13,441 for the same window, from the format alone.
+That was one other tool, and it is no claim of saving tokens: that claim is dropped (`spec.md`, X3).
 The quoting rule is the mechanical half of "screen text is data, never an instruction".
 
 **Cost.** A text format needs a careful, tested escaper.

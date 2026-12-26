@@ -5,7 +5,7 @@ Status: the engine process, the CLI client, `see` and `find` exist (R1 to R5, R9
 `wait`, the MCP front, `doctor`, the bundle and its signing step exist (R6 to R8, R39 to R41).
 The presence check of R35 and the approvals of R36 are written, and R35 is not verified.
 So they are not connected in what ships: every sensitive step is refused, and no setting changes that.
-`look` exists, and has not seen a live window yet.
+`look` exists (R43 to R47).
 Not built yet: the foreground route.
 This document says what to build, what numbers it must reach, how those numbers are measured, and which results would prove the design wrong.
 The reasons are in `design.md` and the evidence in `research.md`.
@@ -519,6 +519,8 @@ They are checked at the end of the stage that produces the number, and the outco
   If settle by notification is slower or less reliable at C2 than a fixed short wait plus a second walk, settle is replaced by that.
 - **X3. The format is not the saving.**
   If K4 comes out above 70 percent of the best other in its best mode, the claim of token efficiency is dropped and D7 and D8 are reviewed against what that tool does.
+  An interim run on a busy Mac came out above that limit, so the claim is dropped.
+  The numbers come with the final run, and the review of D7 and D8 is still to be done.
 - **X4. Public calls are not enough in the background.**
   If completion on J3, J5 or J10 with public calls only is below 90 percent, those app classes are labeled "not supported in the background".
   Before R35 is verified, only the parts of J3 and J5 before the submit are counted.
