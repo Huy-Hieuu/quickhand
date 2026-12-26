@@ -336,7 +336,7 @@ func stable(_ s: String) -> String { s.replacing(#/, \d+ ms\)/#, with: ")") }
     #expect(find("send", in: reading).map { "\($0.kind.rawValue) \($0.label)" } == ["button Send", "text Send", "button Send later", "button Please send", "button Resend"])
     #expect(find("send", role: "text", in: reading).count == 1)
     let many = Reader(t).read(window: t.add("AXWindow", "W", (0..<20).map { text(t, "x\($0)") }))
-    #expect(find("x", in: many).count == 8)
+    #expect(find("x", in: many).count == 20)
 }
 
 @Test func quotingHoldsForAnyText() {

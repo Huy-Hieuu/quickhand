@@ -63,6 +63,7 @@ let arguments = Array(CommandLine.arguments.dropFirst())
 do {
     switch arguments.first {
     case nil, "help", "--help", "-h": print(usage)
+    case _ where arguments.count == 2 && ["--help", "-h"].contains(arguments[1]): print(usage)
     case "--version": print("quickhand " + version)
     case "serve":
         // For measuring only, see X2 in docs/spec.md.

@@ -143,6 +143,11 @@ class Engine(unittest.TestCase):
         with open(out) as f: self.assertEqual(f.read(), "mine")
         self.assertIn("--out", self.run_client("look", "--app", "x").stderr)
 
+    def test_help_needs_no_engine(self):
+        for words in [["--help"], ["act", "--help"], ["see", "-h"]]:
+            r = self.run_client(*words)
+            self.assertEqual((r.returncode, r.stdout.startswith("quickhand apps")), (0, True), words)
+
     def test_doctor(self):
         with open(self.dir + "/policy.txt", "w") as f: f.write("allow org.example.ledger\n")
         self.serve()

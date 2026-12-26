@@ -342,7 +342,7 @@ public final class Reader<T: Tree> {
         let candidates = reading.lines.filter {
             $0.kind == old.kind && ($0.label == old.label || !old.identifier.isEmpty && entries[$0.ref]?.fingerprint.identifier == old.identifier)
         }
-        return .stale(Array(candidates.prefix(8)))
+        return .stale(candidates)
     }
 
     /// Whether the kept element no longer answers for itself.

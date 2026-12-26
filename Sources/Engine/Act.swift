@@ -233,13 +233,13 @@ extension Session {
         record.window = title
         switch reader.resolve(step.ref) {
         case .unknown: throw Failure(.not_found, "no such ref, refs come from see and find")
-        case .noAnswer: throw Failure(.app_not_responding, "nothing was delivered, try again")
+        case .noAnswer: throw Failure(.app_not_responding, "the app did not answer and nothing was delivered, try again")
         case .stale(let lines): throw Stopped(verdict: .stale, reason: staleReason(step.ref, lines))
         case .found(let handle, let line, let facts):
             record.role = line.kind.rawValue
             record.label = String(line.label.prefix(Line.limit))
             // A panel inside a window can belong to another process, such as a password manager's.
-            if let owner = desktop.owner(of: handle), try policy().denies(owner) { throw Failure(.out_of_scope, "\(quote(owner.name)) is never read or operated") }
+            if let owner = desktop.owner(of: handle), try policy().denies(owner) { throw Failure(.out_of_scope, "\(quote(owner.name)) is never read or operated, a person has to do that part") }
             var risk: (what: String, would: String)?
             if let what = try policy().sensitive(step, line, facts) {
                 let value = step.value.map { what == "secure" ? "a text of \($0.count) characters" : quote($0) } ?? ""
@@ -260,7 +260,7 @@ extension Session {
 
     /// The refusal of a sensitive step, with what would have happened (R34).
     private func off(_ what: String, _ would: String) -> Stopped {
-        Stopped(verdict: .refused, reason: "class=\(what)\nwould \(would), and sensitive actions are off")
+        Stopped(verdict: .refused, reason: "class=\(what)\nwould \(would), and sensitive actions are off. A person has to do this step.")
     }
 
     /// Ends a sensitive step that no one could approve: all of them while that is off, and those the sheet could not show whole.
@@ -301,7 +301,8 @@ extension Session {
         for (depth, name) in step.path.enumerated() {
             let all = entries(at, last.role), fitting = all.filter { plain($0.facts.title) == plain(name) }
             guard fitting.count == 1 else {
-                let titles = all.map(\.facts.title).filter { !$0.isEmpty }.prefix(30).map { quote($0) }.joined(separator: ", ")
+                let named = all.map(\.facts.title).filter { !$0.isEmpty }
+                let titles = named.prefix(30).map { quote($0) }.joined(separator: ", ") + (named.count > 30 ? " and \(named.count - 30) more" : "")
                 throw Failure(fitting.isEmpty ? .not_found : .ambiguous, "\(fitting.count) items are called \(quote(name)), there are: \(titles)")
             }
             // Restart, Force Quit and System Settings live there, and none of them is this app's.
@@ -326,7 +327,8 @@ extension Session {
         switch (step.verb, line.kind) {
         case (.scroll, .window), (.scroll, .sheet): throw no("name something inside the part that should scroll")
         case (.scroll, _): return .scroll
-        case (.press, .popup), (.press, .menubutton), (.key, .popup), (.key, .menubutton): throw no(menu)
+        case (.press, .popup): throw no(menu + ", set may work on a web page")
+        case (.press, .menubutton), (.key, .popup), (.key, .menubutton): throw no(menu)
         case (.key, _): return .keys([step.chord!.key])
         case (.type, .field):
             // A tab would move the focus, and the rest of the text would land in another element.
@@ -383,7 +385,7 @@ extension Session {
             guard let after, let before else {
                 guard let window = target.window else { return (.unverified, "the app has no window to look at") }
                 if case .dead = tree.look(window) { return (.ok, "") }
-                return (.unverified, "")
+                return (.unverified, "the window cannot be read now")
             }
             // A walk that stopped early misses lines, and that must not look like a change.
             if before.stopped != nil || after.stopped != nil { return (.unverified, "the window was not read to its end") }
