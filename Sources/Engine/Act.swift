@@ -12,7 +12,10 @@ public enum Delivery: Equatable {
 enum Verdict: String { case ok, no_change, failed, unverified, needs_permission, refused, stale }
 
 /// Ends a step before anything was delivered.
-struct Stopped: Error { var verdict: Verdict, reason: String }
+struct Stopped: Error { var verdict: Verdict, reason: String
+    /// A sensitive step that was refused needs a person, whatever the reason was.
+    var code: String { verdict == .refused && reason.hasPrefix("class=") ? Verdict.needs_permission.rawValue : verdict.rawValue }
+}
 
 enum Route { case press, select, write(Value), insert(String), keys([Key]), scroll, nothing }
 
@@ -36,19 +39,23 @@ extension Session {
     func act(_ words: [String], _ client: String) throws -> Reply {
         if words.first == "send" { return try send(Array(words.dropFirst()), client) }
         let steps = try Step.parse(words)
-        var course = Course<T.Handle>(), out: [String] = [], good = true
+        var course = Course<T.Handle>(), out: [String] = [], good = true, code = "ok", done = 0
         for (i, step) in steps.enumerated() {
             let name = "step \(i + 1) "
             do {
                 let (verdict, text) = try perform(step, client, &course)
                 out.append(name + text)
                 good = verdict == .ok
+                code = verdict.rawValue
+                if good { done += 1 }
             } catch let stop as Stopped {
                 out.append(name + "\(stop.verdict) \(stop.reason)")
+                code = stop.code
                 good = false
             } catch let failure as Failure {
                 if course.touched.isEmpty && i == 0 { throw failure }
                 out.append(name + "\(failure.code) \(failure.reason)")
+                code = failure.code.rawValue
                 good = false
             }
             if !good {
@@ -65,7 +72,7 @@ extension Session {
             else if case .dead = tree.look(window) { out.append("- \(quote(title)) is gone") }
             else { out.append("the window cannot be read now") }
         }
-        return Reply(ok: good, text: out.joined(separator: "\n"))
+        return Reply(ok: good, text: out.joined(separator: "\n"), code: code, done: done)
     }
 
     /// Gate, one delivery, settle, verdict (R23 to R26, R31 to R34).
@@ -94,6 +101,7 @@ extension Session {
                 let content = try target.window.map { Claim.digest(calm(try read($0), step.verb)) } ?? ""
                 let claim = claim(step, target, content: content), answer = approvals.use(claim, client)
                 guard answer.good else {
+                    if headless { throw Stopped(verdict: .refused, reason: "class=\(risk.what)\nwould \(risk.would), and nobody is there to approve it. A grant is for `send` only.") }
                     let id = approvals.ask(claim, risk.would, client)
                     throw Stopped(verdict: .needs_permission, reason: "id=\(id) class=\(risk.what)\nwould \(risk.would)\n" + (answer.void ? "The approval before this is void, because something changed since.\n" : "")
                         + "Only a person at this Mac can approve it, with a finger: quickhand approve \(id)\nThen send this step again, within 5 minutes. Any change in the window ends the approval.")

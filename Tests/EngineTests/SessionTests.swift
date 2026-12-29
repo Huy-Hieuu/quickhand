@@ -53,7 +53,7 @@ struct Desk {
     let calls = d.i.t.calls
     d.desktop.locked = true
     for args in [["see", "--app", "ledger"], ["see", "e2"], ["find", "send", "--app", "ledger"]] {
-        #expect(d.session.answer(args, client: "a") == Reply(ok: false, text: "screen_locked no window can be read until the screen is unlocked"))
+        #expect(d.session.answer(args, client: "a") == Reply(ok: false, text: "screen_locked no window can be read until the screen is unlocked", code: "screen_locked"))
     }
     #expect(d.i.t.calls == calls)
 }
@@ -78,7 +78,7 @@ struct Desk {
         #expect(!reply.ok && reply.text.hasPrefix("not_found ") && reply.text.count < 100)
     }
     d.desktop.open[8] = []
-    #expect(d.ask("see", "--app", "8") == Reply(ok: false, text: "not_found the app has no window, a menu item may open one"))
+    #expect(d.ask("see", "--app", "8") == Reply(ok: false, text: "not_found the app has no window, a menu item may open one", code: "not_found"))
     #expect(d.i.t.calls == 0)
 }
 
@@ -92,7 +92,7 @@ struct Desk {
     #expect(d.ask("see", "e4", "--full").text == "e4 field \"Passcode\" secure")
     #expect(d.i.t.secureReads == 0)
     d.i.t.nodes[d.i.send] = nil
-    #expect(d.ask("see", "e5") == Reply(ok: false, text: "stale e5 is gone or changed, nothing looks like it now, see the window again"))
+    #expect(d.ask("see", "e5") == Reply(ok: false, text: "stale e5 is gone or changed, nothing looks like it now, see the window again", code: "stale"))
     #expect(d.ask("see", "e77").text.hasPrefix("not_found "))
 }
 

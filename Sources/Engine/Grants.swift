@@ -73,19 +73,20 @@ final class Grants {
 }
 
 extension Session {
-    /// `grant FIELD to RECIPIENT --minutes N --count N`
+    /// `grant FIELD to RECIPIENT --minutes N --count N`, or `grant to NAME --app NAME ...` for the conversation that is open
     func grant(_ args: Arguments, _ client: String) throws -> String {
-        try args.only(3, ["minutes", "count"])
-        let usage = "grant FIELD to RECIPIENT --minutes 1 to \(Grants.longest) --count 1 to \(Grants.highest)"
-        guard args.words.count == 3, args.words[1] == "to", let minutes = Int(args["minutes"] ?? ""), 1...Grants.longest ~= minutes,
+        try args.only(3, ["minutes", "count", "app", "window"])
+        let usage = "grant FIELD to RECIPIENT, or grant to NAME --app NAME, and --minutes 1 to \(Grants.longest) --count 1 to \(Grants.highest)"
+        guard args.words.count == (args["app"] == nil ? 3 : 2), args.words[args.words.count - 2] == "to", let minutes = Int(args["minutes"] ?? ""), 1...Grants.longest ~= minutes,
               let count = Int(args["count"] ?? ""), 1...Grants.highest ~= count else { throw Failure(.bad_request, usage) }
         guard try asking() != nil else { throw Failure(.refused, "sensitive actions are off, so there is nothing to grant") }
         try permitted()
-        guard let window = reader.window(of: args.words[0]) else { throw Failure(.not_found, "no such ref, refs come from see and find") }
+        let (field, name) = try args["app"].map { try conversation(app: $0, window: args["window"], with: args.words[1]) } ?? (args.words[0], args.words[2])
+        guard let window = reader.window(of: field) else { throw Failure(.not_found, "no such ref, refs come from see and find") }
         let app = try inScope(window, toOperate: true)
         var record = Record(time: Date().timeIntervalSince1970, client: client, step: "grant", ref: "", app: app.bundle, window: reader.name(window: window)?.label ?? "", role: "recipient", label: "", decision: "asked")
         do {
-            let to = try recipient(args.words[0], args.words[2], window, app)
+            let to = try recipient(field, name, window, app)
             if [to.label, app.name].contains(where: { $0.unicodeScalars.count > Line.limit }) { throw Failure(.refused, "the name is too long for a person to see it whole") }
             record.label = to.label
             do { try log(record) } catch { throw Failure(.refused, "no grant without a log: \(error)") }

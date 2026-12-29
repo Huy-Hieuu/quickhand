@@ -5,7 +5,9 @@ public struct Request: Codable {
     public var args: [String]
     /// Asks for `times` in the reply. For measuring.
     public var times: Bool?
-    public init(client: String, args: [String]) { self.client = client; self.args = args }
+    /// From a script: nobody is asked for anything.
+    public var headless: Bool?
+    public init(client: String, args: [String], headless: Bool? = nil) { self.client = client; self.args = args; self.headless = headless }
 }
 
 public struct SocketError: Error, CustomStringConvertible {

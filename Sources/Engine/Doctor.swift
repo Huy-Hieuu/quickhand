@@ -12,6 +12,7 @@ public struct Health {
     public var app: String, policy: String, directory: String
     /// Whether a sensitive step may ask for a finger, and why nobody could give one.
     public var asks = false, noFinger: String?
+    public var displayOff = false
 
     public init(accessibility: Bool, events: Bool, recording: Bool, locked: Bool, ownIdentity: Bool, signer: String?, app: String, policy: String, directory: String) {
         self.accessibility = accessibility; self.events = events; self.recording = recording; self.locked = locked
@@ -27,6 +28,7 @@ public struct Health {
                       locked: (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool ?? false,
                       ownIdentity: getppid() == 1 && Bundle.main.bundlePath.hasSuffix(".app"), signer: signer(), app: Bundle.main.bundlePath, policy: policy, directory: directory)
         (health.asks, health.noFinger) = (asks, EnclavePresence.missing)
+        health.displayOff = CGDisplayIsAsleep(CGMainDisplayID()) != 0
         return health
     }
 
@@ -62,7 +64,7 @@ public struct Health {
             line("accessibility", accessibility, "everything", "Accessibility"),
             line("key events", events, "typing with real keys", "Accessibility"),
             line("screen recording", recording, "look only, which gives images", "Screen & System Audio Recording"),
-            "screen: " + (locked ? "locked, no window can be read now" : "unlocked"),
+            "screen: " + (locked ? "locked, no window can be read now" : "unlocked") + (displayOff ? ", and the display is off" : ""),
             "engine: " + (ownIdentity ? "started by the system, with permissions of its own"
                           : "started by another program, so the permissions are that program's. For its own: quickhand stop, then any other command"),
             "signature: " + (signer.map { "\(quote($0)), a rebuild with the same one keeps the permissions" }
