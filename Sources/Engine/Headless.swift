@@ -28,6 +28,11 @@ public enum Headless {
 }
 
 extension Session {
+    /// A name as a person can type it: apps put marks into it that say in which direction to write and that nobody sees.
+    static func typed(_ name: String) -> String {
+        String(String.UnicodeScalarView(name.unicodeScalars.filter { $0 == "\u{200D}" || $0.properties.generalCategory != .format })).trimmingCharacters(in: .whitespaces)
+    }
+
     /// The field and the recipient of the one conversation in a window that has this name above it. For a caller without refs.
     func conversation(app name: String, window title: String?, with label: String) throws -> (field: String, to: String) {
         let found = try apps(name)
@@ -37,7 +42,7 @@ extension Session {
         // An action never picks one of several (R10).
         if let note { throw Failure(.ambiguous, "name the window with --window: " + note) }
         let lines = try read(window).lines
-        let fields = lines.filter { $0.kind == .field && !$0.flags.contains("secure") && !$0.flags.contains("disabled") }, names = lines.filter { $0.label == label && $0.kind != .field }
+        let fields = lines.filter { $0.kind == .field && !$0.flags.contains("secure") && !$0.flags.contains("disabled") }, names = lines.filter { Self.typed($0.label) == Self.typed(label) && $0.kind != .field }
         if names.isEmpty { throw Failure(.not_found, "\(quote(label)) is not shown in the window, the whole name has to be given as it is written there") }
         guard fields.count * names.count <= 40 else { throw Failure(.ambiguous, "too many fields or names in this window, use refs") }
         var fitting: [(field: String, to: String)] = [], why = "there is no field to write in"

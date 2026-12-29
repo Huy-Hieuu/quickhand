@@ -39,6 +39,18 @@ private extension Chat {
     #expect(Headless.exit(c.byName("hi")) == 5)
 }
 
+/// Marks that nobody sees, and a hint that looks like a text.
+@Test func whatAPersonCannotSeeDoesNotStopASend() {
+    let c = Chat()
+    c.t.nodes[c.name]!.facts.title = "\u{200E}Ada\u{200F}"
+    c.t.nodes[c.field]!.value = .text("Type a message")
+    #expect(c.ask("grant", "to", "Ada", "--app", "Chatter", "--minutes", "60", "--count", "3").ok)
+    #expect(c.byName("hi").text.contains("the field holds a text already"))
+    c.t.hints[c.field] = "Type a message"
+    #expect(c.byName("hi").ok && c.presses == 1)
+    #expect(c.byName("hi", "Ad").text.contains("is not shown") && Session<FakeTree, FakeDesktop>.typed("👩\u{200D}🚀") == "👩\u{200D}🚀")
+}
+
 @Test func aNameNeverPicksOneOfSeveral() {
     let c = Chat()
     #expect(c.ask("grant", "to", "Ada", "--app", "Chatter", "--minutes", "60", "--count", "3").ok)

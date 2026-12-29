@@ -456,6 +456,7 @@ Each writes one JSON line per real event (key received, value changed, button ac
 | F5 | Native app with three windows of the same title prefix | Swift and AppKit | Ambiguous targets |
 | F6 | A window that draws its controls on a canvas with no tree | Swift and AppKit | Visual fallback |
 | F7 | "User" window that stays in front and receives a steady stream of synthetic typing, logging every character and every loss of key status | Swift and AppKit | Disruption |
+| F9 | Chat window with invented people: a list, a name above the conversation, Send that appears with the text, a pasted file that waits until it is sent | Swift and AppKit | `send`, `attach`, grants |
 | F8 | System text editor with a throwaway document in a temp directory | System app | One real app with no personal data |
 
 No benchmark touches any other app, any existing browser profile, any account or any file outside the temp directory.
@@ -558,6 +559,8 @@ bench/
   idioms.py            how each tool does those tasks
   images.py            an image of one window by every tool that can give one: time and bytes
   background.py        J10 and X4: the same work while a simulated user types
+  hands.py             the live check of actions with a person: chat fixture, TextEdit, display off, and one's own WhatsApp chat
+  front/               counts changes of the front app, the pointer and the clipboard
   run.py               one entry point, one results directory per run
   get_tools.sh         the compared tools at pinned versions
   tools.py             one adapter per tool and mode for layer 1

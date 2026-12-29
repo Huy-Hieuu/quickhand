@@ -62,6 +62,15 @@ class Fixtures(unittest.TestCase):
         self.assertEqual(pick(log, "action", "target", "window"), [("Stamp", "Ledger south")])
         self.assertEqual(pick(log, "reset", "fields")[-1][0], {"Ledger north": "", "Ledger south": "", "Ledger west": "west only"})
 
+    def test_chat(self):
+        log = selftest("QHChat")
+        self.assertEqual(pick(log, "send_shown", "value"), [(True,)])
+        self.assertEqual(pick(log, "attached", "bytes"), [(3,)])
+        sent = pick(log, "sent", "to", "text", "file")
+        self.assertEqual([s[:2] for s in sent], [("Ada Example (You)", "see you"), ("Ada Example (You)", "look")])
+        self.assertTrue(sent[1][2].endswith(".png") and sent[0][2] == "")
+        self.assertIn(("Ben Example",), pick(log, "opened", "value"))
+
     def test_user(self):
         self.assertEqual(pick(selftest("QHUser"), "char", "value"), [("a",), ("b",), ("c",)])
 

@@ -192,9 +192,10 @@ extension Session {
     }
 
     private func empty(_ field: String) throws -> Bool {
-        guard case .found(_, let line, _) = reader.resolve(field) else { throw Stopped(verdict: .stale, reason: "the field is gone or changed, see the window again") }
+        guard case .found(let handle, let line, _) = reader.resolve(field) else { throw Stopped(verdict: .stale, reason: "the field is gone or changed, see the window again") }
         guard case .text(let text)? = line.value else { throw Stopped(verdict: .refused, reason: "the text of the field cannot be read") }
-        return text.isEmpty
+        // Some apps give the gray hint of an empty field as its text.
+        return text.isEmpty || tree.hint(handle) == text
     }
 
     private func holds(_ field: String, _ text: String) -> Bool {

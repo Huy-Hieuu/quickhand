@@ -11,31 +11,33 @@ It does not make the app acceptable on other Macs, which takes a Developer ID.
 
 ## Once: make the certificate
 
-1. Open Keychain Access.
-2. Menu Keychain Access > Certificate Assistant > Create a Certificate.
-3. Name: for example `Quickhand signing`. Identity Type: Self-Signed Root. Certificate Type: Code Signing.
-4. Create. It lands in the login keychain, private key included.
+```
+./make-certificate.sh
+```
 
-The certificate assistant makes it valid for one year.
-A new certificate is a new identity, so the permission has to be given again then.
-"Let me override defaults" allows a longer time.
+It makes a self-signed certificate called `Quickhand signing`, good for 10 years, in your login keychain, and writes the name into `signing-identity.txt`, which git ignores.
+Run again it makes nothing, because a second certificate would be another identity.
+By hand it is Keychain Access > Certificate Assistant > Create a Certificate, with Identity Type "Self-Signed Root" and Certificate Type "Code Signing".
 
 ## For every build
 
 ```
-echo "Quickhand signing" > signing-identity.txt
-./build.sh
+./install.sh
 ```
 
-Git ignores the file.
-`QUICKHAND_SIGN_IDENTITY` in the environment does the same for one build and goes first.
+It builds, signs, and puts the app into `~/Applications/Quickhand.app`.
 The first time, macOS asks whether `codesign` may use the key: choose Always Allow.
+It says whether the signature is the same as that of the app that was there, and then the permission stays.
+`./build.sh` alone only makes `.build/Quickhand.app`.
+`QUICKHAND_SIGN_IDENTITY` in the environment names another certificate for one build.
 A name that is not found is an error, and the app from the last build stays as it was.
+
+Tried on macOS 26.4.1 in a throwaway keychain: two different builds had the same requirement, the bundle id and the hash of the certificate.
 
 ## Then: give the permission
 
-`.build/Quickhand.app/Contents/MacOS/quickhand doctor` names the entry in System Settings and the path of the app to add.
-A running engine keeps running after a build: `quickhand stop`, and the next command starts the new one.
+System Settings > Privacy & Security > Accessibility > + > `~/Applications/Quickhand.app`, once.
+`~/Applications/Quickhand.app/Contents/MacOS/quickhand doctor` says what is still missing.
 
 ## Rules
 

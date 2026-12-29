@@ -1,6 +1,6 @@
 import AppKit
 
-// App:    fixture [form|list|user|triple] --log PATH [--selftest]   (a bundle names its kind in Info.plist)
+// App:    fixture [form|list|user|triple|chat] --log PATH [--selftest]   (a bundle names its kind in Info.plist)
 // Typist: fixture type --log PATH --pid USER_PID --seconds N
 // Check:  fixture preflight                          (permissions of the calling terminal, never prompts)
 // Signals to an app: SIGUSR1 makes one visible change, SIGUSR2 resets the window, SIGWINCH makes the next of many kinds of change.
@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case "form": fixture = FormFixture()
         case "list": fixture = ListFixture()
         case "triple": fixture = TripleFixture()
+        case "chat": fixture = ChatFixture()
         case "user": fixture = UserFixture()
         default: fatalError("unknown fixture \(kind)")
         }
@@ -29,6 +30,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item.submenu = menu
             bar.addItem(item)
         }
+        let edit = NSMenuItem(), menu = NSMenu(title: "Edit")
+        menu.addItem(withTitle: "Paste", action: #selector(NSText.paste), keyEquivalent: "v")
+        edit.submenu = menu
+        bar.addItem(edit)
         NSApp.mainMenu = bar
         handle(SIGUSR1) { $0.change() }
         handle(SIGUSR2) { $0.reset() }
