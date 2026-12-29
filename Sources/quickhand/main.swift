@@ -13,15 +13,16 @@ quickhand act type REF TEXT [--via event]          text at the cursor, with real
 quickhand act key REF CHORD                        tab, escape, down, cmd+a, ...
 quickhand act scroll REF up|down|left|right [N]    N pages of the area around REF
 quickhand act menu APP "File" "Export..."          a menu item, without opening the menu
+quickhand act attach FIELD PATH [--foreground]     pastes a file or an image, and puts the clipboard back. Sensitive, because some apps upload it at once
   up to 16 steps in one call: STEP then STEP, it stops at the first that is not ok
   after a step: expect REF enabled|disabled|gone|value TEXT|value~ TEXT, expect exists [ROLE] TEXT, expect window TITLE
   and: --limit MS, how long that may take, 1500 when not said
 quickhand send FIELD TEXT to RECIPIENT             puts it into the empty field, presses Send once and reads the conversation
   FIELD and RECIPIENT are refs, RECIPIENT is the name above the conversation. The answer starts with sent, not_sent or unknown
-  and: --button REF, --via event for an app that ignores a written text, --limit MS for the proof, 5000 when not said
+  and: --file PATH [--foreground] sends a file with the text, --button REF, --via event for an app that ignores a written text, --limit MS for the proof, 5000 when not said
 quickhand send --app NAME TEXT to RECIPIENT        the same without refs: RECIPIENT is the name as it stands there, of the open conversation
 quickhand grant FIELD to RECIPIENT --minutes N --count N, or: grant to RECIPIENT --app NAME --minutes N --count N
-                                                   one finger now, N messages later without one: to this recipient only, any text
+                                                   one finger now, N messages later without one: to this recipient only, any text, and with --files any file
 quickhand grants | revoke [ID]                     what is granted, and the end of one grant or of all
 quickhand wait PREDICATE [--app NAME] [--limit MS]  until it holds: the words after expect, 5000 ms when not said
 quickhand look REF | --app NAME --out FILE         an image, for what the text does not say. It writes a new file
@@ -112,6 +113,7 @@ do {
         let directory = try engineDirectory()
         let session = Session(tree: tree, desktop: LiveDesktop(tree), policy: { try Policy.load(directory) }, log: { try append($0, directory) }, meter: tree.meter)
         session.camera = ScreenCamera()
+        session.clipboard = SystemClipboard()
         try serve(directory) {
             $0.args == ["doctor"] ? Health.now(directory).reply : session.answer($0.args, client: $0.client, times: $0.times ?? false, headless: $0.headless ?? false)
         }

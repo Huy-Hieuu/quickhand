@@ -126,6 +126,7 @@ The format is defined in `design.md`, D8.
 | `select <ref>` | Select a row, tab or menu item |
 | `key <ref or window> <chord>` | A key chord delivered to that target. A target that is not a window gets the focus of its app first |
 | `scroll <ref> <direction> [pages]` | Scroll the area that holds the element, by 1 to 20 pages |
+| `attach <field> <path> [--foreground]` | Paste a file or an image by its path (R60 to R63) |
 | `menu <app> "File" "Export..."` | A menu bar item by path, without opening the menu on screen |
 
 Each step may end with `expect <predicate>`, and with `--limit <ms>`, at most 10,000.
@@ -179,6 +180,22 @@ Over MCP it is an `act` call with this one step.
   Revoking needs no finger and works while the screen is locked.
   Taking the line `sensitive touchid` out of the policy stops every grant at once.
 
+#### Files and images
+
+- **R60.** A file is named by its whole path, and the engine makes a copy before it asks anybody.
+  The approval holds the name and the SHA-256 of the copy, and the copy is what gets pasted, so a file that changes afterwards is another file.
+  Copies lie in the temporary folder of the user for an hour, because an app may read a pasted file late.
+- **R61.** `attach` gives the field the focus of its app, puts the file into the clipboard, presses the app's own menu item for Command and V without opening the menu, and puts the clipboard back.
+  Everything that was in the clipboard comes back, in all its types.
+  When somebody copied something meanwhile, that stays and the reply says so.
+  When macOS would ask the person about the clipboard, the step ends before it touches it.
+- **R62.** Without `--foreground` the app is never brought to the front, and an app that did nothing gives `no_change` with a word about that option.
+  With it the app comes to the front for this one step, the one before it is put back, and the reply says `disrupted`.
+  A headless call cannot ask for it.
+- **R63.** `attach` is sensitive (class `file`), because some apps upload what is pasted without a further button.
+  `send --file` needs one approval for the file and the message together, and a grant covers files only when it was made with `--files`, which the sheet says.
+  The text that goes with the file is what proves the send (R48), so there always is one.
+
 #### Without a person: headless
 
 - **R57.** `--headless` before a verb gives one line of JSON on stdout, nothing on stderr, and the exit code of the table in `headless.md`.
@@ -212,7 +229,7 @@ Over MCP it is an `act` call with this one step.
 - **R26a.** An action never moves to another element.
   A ref that is dead, changed or ambiguous is `stale`, an expired approval is void, and the caller has to name the target again.
 - **R27.** The foreground route is used only when the step carries `--foreground`, and never as an automatic fallback.
-  It is not built, so today no step can ask for it.
+  Only `attach` can ask for it.
 - **R28.** Before and after every step the engine records whether the target app is the active one, and whose ordinary window is on top.
   The first version named the front app, its key window and the pointer.
   Asking the front app for its key window would touch an app outside the scope, so only the target app and the system's window list are asked.
@@ -285,7 +302,7 @@ Neither is evidence of a person.
   System settings are denied as a whole, because its privacy panes can only be told apart by their text.
   No request and no `allow` line can shorten it.
   It also holds for a panel of a denied app inside another app's window.
-- **R33.** A step is sensitive when any of these holds: the target is a secure field; the target has no label; the target's label or identifier matches the verb list (send, submit, post, publish, delete, remove, erase, pay, buy, purchase, order, transfer, confirm, sign in, and their configured translations); the step is a destructive menu item; the step is Return or Enter, or types a line break into a text input; the step is a key that is not known to be harmless.
+- **R33.** A step is sensitive when any of these holds: the target is a secure field; the target has no label; the target's label or identifier matches the verb list (send, submit, post, publish, delete, remove, erase, pay, buy, purchase, order, transfer, confirm, sign in, and their configured translations); the step is a destructive menu item; the step is Return or Enter, or types a line break into a text input; the step is a key that is not known to be harmless; the step attaches a file.
   The verb list is searched in the letters and digits alone, inside words too, so "Resend", "btnSend" and a label split by an invisible character count.
   The price is false alarms such as "Reorder" or a field named "Postal code".
   A label without a letter or digit, such as an icon, counts as no label.

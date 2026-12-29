@@ -32,6 +32,7 @@ The answer is one line of JSON on stdout, stderr stays empty, and the exit code 
 quickhand grant to "Ada" --app Chatter --minutes 60 --count 5
 ```
 
+Add `--files` when files may go too, and then `send ... --file /whole/path.png`.
 The conversation has to be open in the app: `send --app` looks for the name above a message field and opens nothing.
 A grant is in the memory of the engine, so a restart of the engine or of the Mac ends it.
 

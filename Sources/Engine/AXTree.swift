@@ -94,6 +94,11 @@ public final class AXTree: Tree {
         return attribute(label, kAXValueAttribute) as? String ?? ""
     }
 
+    public func shortcut(_ handle: AXUIElement) -> String? {
+        guard let key = attribute(handle, kAXMenuItemCmdCharAttribute) as? String, !key.isEmpty, attribute(handle, kAXMenuItemCmdModifiersAttribute) as? Int == 0 else { return nil }
+        return key.uppercased()
+    }
+
     public func around(_ handle: AXUIElement) -> [String]? {
         var roles: [String] = [], at = handle
         for _ in 0..<100 {

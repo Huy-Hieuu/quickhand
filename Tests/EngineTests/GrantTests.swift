@@ -7,7 +7,7 @@ private extension Chat {
 
 @Test func aGrantSendsSoManyAndNoMore() {
     let c = Chat(), made = c.grant()
-    #expect(made.ok && made.text.contains(" send to \"Ada\" in \"Chatter\", 2 of 2 left, until "), "\(made.text)")
+    #expect(made.ok && made.text.contains(" send texts to \"Ada\" in \"Chatter\", 2 of 2 left, until "), "\(made.text)")
     #expect(c.finger.asked.count == 1 && c.finger.asked[0].hasPrefix("let software send up to 2 messages with any text to \"Ada\" in \"Chatter\", without asking again, until "))
     #expect(c.t.did.isEmpty)
     // Any client, any text, also one the sheet could not have shown, and no further finger.
