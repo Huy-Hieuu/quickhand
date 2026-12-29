@@ -55,6 +55,7 @@ Both exist because an MCP client wants typed tools and a shell wants a command, 
 | `send` | One message: text into the field, Send, and the proof (R48 to R52) | acts |
 | `wait` | Block until an expectation holds or a time limit passes, 10 s at most, then what changed. Other clients wait meanwhile | reads |
 | `doctor` | Permission and health report, never prompts | local |
+| `grant`, `grants`, `revoke` | Leave to send ahead of time (R53 to R56) | local |
 | `approve ID` | Asks for the human presence check of R35 for one waiting step. Refused while sensitive actions are off | local |
 | `serve`, `stop`, `mcp` | Process roles | local |
 
@@ -160,6 +161,23 @@ Over MCP it is an `act` call with this one step.
   Several such buttons are refused until one is named.
 - **R52.** The approval of a `send` is bound to client, app, window, field, recipient and text, and not to everything the window shows as in R36.
   In a chat other messages come in all the time, and they do not change what is sent or to whom.
+
+#### Sending without a person: grants
+
+`grant <field> to <recipient> --minutes <n> --count <n>` shows one Touch ID sheet, and after it `send` needs no finger for that recipient.
+`grants` lists them and `revoke [id]` ends one or all. None of the three is reachable through MCP.
+
+- **R53.** A grant names one app, one recipient, sending alone, an end (at most 720 minutes) and a number of messages (at most 50).
+  All of it is on the sheet, also that the text can be any.
+  It is signed like an approval (R35), in the memory of the engine alone, so it ends when the engine stops.
+- **R54.** The recipient is the same when app, kind, name, identifier and the roles around it are the same.
+  Two chats with the same name look the same, and a grant cannot tell them apart.
+- **R55.** Only `send` asks for a grant, and its button passes R51. So deleting, paying, unlabeled buttons, password fields and Return can never use one.
+  A message is counted right before the press and never given back.
+  What ended as `unknown` is not repeated on a grant.
+- **R56.** Making, using and revoking a grant are in the log (R38), with recipient, count and end, and without any text.
+  Revoking needs no finger and works while the screen is locked.
+  Taking the line `sensitive touchid` out of the policy stops every grant at once.
 
 #### All steps
 
@@ -290,7 +308,7 @@ Neither is evidence of a person.
   `approve` delivers nothing: the caller sends the same step again, and the engine checks all of this once more right before the delivery.
   It works once and expires 5 minutes after the step was asked for, whether the Mac slept or not.
   If the target is gone, changed or ambiguous, the approval is void.
-  There is no grant ahead of time.
+  The only grant ahead of time is the one of R53, and only `send` can use it.
 - **R36a.** The gate (R31 to R34, R37, R38) ships in the first change that can act on an app, not later.
 - **R37.** The engine reads no instruction, approval, grant or setting from the content of any window.
 - **R38.** The engine keeps a local, append-only log of every action and every permission decision, with element labels and without typed text or field values.

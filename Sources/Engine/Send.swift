@@ -51,14 +51,16 @@ extension Session {
             return Reply(ok: outcome == .sent, text: "\(outcome) \(text)")
         }
 
-        let to: Line
+        let to: Recipient
+        /// The grant this goes by, nil when a finger approved this very message.
+        let grant: String?
         do {
-            to = try recipient(it, window, app)
+            to = try recipient(it.field, it.to, window, app)
             record.label = String(to.label.prefix(Line.limit))
             guard try empty(it.field) else { throw Stopped(verdict: .refused, reason: "the field holds a text already, and what somebody has begun is not sent") }
             let claim = Claim(verb: "send", app: app.bundle, pid: app.pid, window: reader.name(window: window)?.ref ?? "", title: "", element: it.field, role: "", label: "",
-                              path: [it.to, to.kind.rawValue, to.label], via: it.via?.rawValue ?? "", value: Claim.digest([it.text]), content: "")
-            try allowed(claim, it, to, app, client)
+                              path: [it.to, to.kind, to.label, to.identifier] + to.around, via: it.via?.rawValue ?? "", value: Claim.digest([it.text]), content: "")
+            grant = try allowed(claim, it, to, app, client)
         } catch let stop as Stopped {
             try log(stop.verdict == .refused ? "refused" : stop.verdict.rawValue)
             // Nothing has reached the app, so this is certain.
@@ -69,7 +71,7 @@ extension Session {
         var course = Course<T.Handle>(), button = "", typed = false
         /// Asked right before each delivery, the last time right before the press.
         func still(_ what: String?, _ handle: T.Handle) throws {
-            guard try recipient(it, window, app) == to else { throw Stopped(verdict: .stale, reason: "the recipient changed") }
+            guard try recipient(it.field, it.to, window, app) == to else { throw Stopped(verdict: .stale, reason: "the recipient changed") }
             if !typed { return }
             guard holds(it.field, it.text) else { throw Stopped(verdict: .stale, reason: "the field does not hold the text any more") }
             guard case .found(let known, let line, let facts) = reader.resolve(button), known == handle, try policy().sends(line, facts) else { throw Stopped(verdict: .stale, reason: "the Send button changed") }
@@ -88,6 +90,10 @@ extension Session {
 
         let start = DispatchTime.now().uptimeNanoseconds
         do {
+            if let grant {
+                guard let now = grants.take(grant, for: to) else { throw Stopped(verdict: .refused, reason: "the grant ended before Send was pressed") }
+                try log("grant=\(grant) left=\(now.left)")
+            }
             _ = try perform(try Step.parse(["press", button])[0], client, &course, pass: still)
         } catch let stop as Stopped {
             return end(.not_sent, reason(stop) + leftover(it))
@@ -108,39 +114,43 @@ extension Session {
         return end(.unknown, "Send was pressed once, and the conversation with \(quote(to.label)) does not show the text. It may have been sent.\nDo not send it again. A person has to look.")
     }
 
-    /// Lets a send through, or says what is missing.
-    private func allowed(_ claim: Claim, _ it: Sending, _ to: Line, _ app: App, _ client: String) throws {
+    /// Lets a send through, or says what is missing. Gives the grant when it is one that lets it through.
+    private func allowed(_ claim: Claim, _ it: Sending, _ to: Recipient, _ app: App, _ client: String) throws -> String? {
         let again = unsettled.contains(Self.key(app, to, it.text))
         let would = "send \(quote(it.text)) to \(quote(to.label)) in \(quote(app.name))" + (again ? ", AGAIN: it is not known whether the last try arrived" : "")
         guard let approvals = try asking() else { throw off("send", would) }
+        let answer = approvals.use(claim, client)
+        if answer.good { return nil }
+        // What may have been sent already is not repeated on a grant: that takes a person who has looked.
+        if !again, let grant = grants.fitting(to) { return grant.terms.id }
         if [it.text, to.label, app.name].contains(where: { $0.unicodeScalars.count > Line.limit }) {
             throw Stopped(verdict: .refused, reason: "class=send\nwould \(would), and that is too long for a person to see it whole before approving")
         }
-        let answer = approvals.use(claim, client)
-        if answer.good { return }
         let id = approvals.ask(claim, would, client)
         throw Stopped(verdict: .needs_permission, reason: "id=\(id) class=send\nwould \(would)\n" + (answer.void ? "The approval before this is void, because it was for something else.\n" : "")
             + "Only a person at this Mac can approve it, with a finger: quickhand approve \(id)\nThen send the same again, within 5 minutes.")
     }
 
     /// The line that shows who gets it, if it can be trusted to be about the conversation of the field (R49).
-    private func recipient(_ it: Sending, _ window: T.Handle, _ app: App) throws -> Line {
+    func recipient(_ field: String, _ to: String, _ window: T.Handle, _ app: App) throws -> Recipient {
         func no(_ reason: String) -> Stopped { Stopped(verdict: .refused, reason: reason) }
-        guard reader.window(of: it.to) == window else { throw no("the recipient is not in the window of the field") }
-        guard case .found(let field, let box, let boxFacts) = reader.resolve(it.field) else { throw Stopped(verdict: .stale, reason: "the field is gone or changed, see the window again") }
+        guard reader.window(of: to) == window else { throw no("the recipient is not in the window of the field") }
+        guard case .found(let its, let box, let boxFacts) = reader.resolve(field) else { throw Stopped(verdict: .stale, reason: "the field is gone or changed, see the window again") }
         guard box.kind == .field, !box.flags.contains("secure") else { throw no("a text can only be sent from an ordinary field") }
         if box.flags.contains("disabled") { throw no("the field is disabled") }
-        guard case .found(let handle, var line, let facts) = reader.resolve(it.to) else { throw Stopped(verdict: .stale, reason: "the recipient is gone or changed, see the window again") }
-        for one in [field, handle] {
+        guard case .found(let handle, let line, let facts) = reader.resolve(to) else { throw Stopped(verdict: .stale, reason: "the recipient is gone or changed, see the window again") }
+        var around: [String] = []
+        for one in [its, handle] {
             if let owner = desktop.owner(of: one), try policy().denies(owner) { throw Failure(.out_of_scope, "\(quote(owner.name)) is never read or operated, a person has to do that part") }
         }
         if line.label.trimmingCharacters(in: .whitespaces).isEmpty { throw no("the recipient has no name") }
         if line.kind == .window {
             if line.label.lowercased() == app.name.lowercased() { throw no("the title of this window names the app and not who gets it. Name the element that shows the recipient") }
-        } else if it.to != it.field {
+        } else if to != field {
             if line.kind == .field { throw no("a field can hold any name, name the element that shows the recipient") }
             // A chat list says who exists and not who is open.
-            guard let around = tree.around(handle) else { throw no("it cannot be told where the recipient stands") }
+            guard let roles = tree.around(handle) else { throw no("it cannot be told where the recipient stands") }
+            around = roles
             let page = around.prefix { $0 != "AXWebArea" }
             if line.kind == .row || page.contains(where: ["AXList", "AXTable", "AXOutline", "AXGrid", "AXRow", "AXCell", "AXScrollArea"].contains) {
                 throw no("the recipient stands in a list, which does not say whose conversation is open. Name the one above the conversation")
@@ -148,11 +158,8 @@ extension Session {
             guard let a = facts.frame, let b = boxFacts.frame, a.minX < b.maxX, b.minX < a.maxX else { throw no("the recipient does not stand over the field, so it may belong to another part of the window") }
         }
         // Apps keep some elements after they left the window.
-        guard try read(window).lines.contains(where: { $0.ref == it.to }) else { throw Stopped(verdict: .stale, reason: "the recipient is not shown in the window") }
-        // What the pointer or the keyboard does to it says nothing about who it is.
-        line.flags = []
-        line.value = nil
-        return line
+        guard try read(window).lines.contains(where: { $0.ref == to }) else { throw Stopped(verdict: .stale, reason: "the recipient is not shown in the window") }
+        return Recipient(app: app.bundle, kind: line.kind.rawValue, label: line.label, identifier: facts.identifier, around: around)
     }
 
     private func empty(_ field: String) throws -> Bool {
@@ -200,7 +207,7 @@ extension Session {
         }
     }
 
-    private static func key(_ app: App, _ to: Line, _ text: String) -> String { Claim.digest([app.bundle, to.label, text]) }
+    private static func key(_ app: App, _ to: Recipient, _ text: String) -> String { Claim.digest([app.bundle, to.label, text]) }
 
     /// How many elements show a text, fields left out. It has to stand by itself there: "ok" is not in "book".
     static func count(_ text: String, in reading: Reading) -> Int {

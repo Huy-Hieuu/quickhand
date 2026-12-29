@@ -48,6 +48,9 @@ final class Approvals {
 
     init(_ presence: @escaping () throws -> any Presence, now: @escaping () -> Double = Approvals.clock) { self.presence = presence; self.now = now }
 
+    /// Grants with the same kind of proof and the same clock.
+    func grants() -> Grants { Grants(presence, now: now) }
+
     /// Notes a step that needs a person, and gives the id to approve it by.
     func ask(_ claim: Claim, _ would: String, _ client: String) -> String {
         entries.removeAll { $0.expires <= now() || $0.client == client && $0.claim.element == claim.element && $0.claim.verb == claim.verb }

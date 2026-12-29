@@ -19,6 +19,9 @@ quickhand act menu APP "File" "Export..."          a menu item, without opening 
 quickhand send FIELD TEXT to RECIPIENT             puts it into the empty field, presses Send once and reads the conversation
   FIELD and RECIPIENT are refs, RECIPIENT is the name above the conversation. The answer starts with sent, not_sent or unknown
   and: --button REF, --via event for an app that ignores a written text, --limit MS for the proof, 5000 when not said
+quickhand grant FIELD to RECIPIENT --minutes N --count N
+                                                   one finger now, N messages later without one: to this recipient only, any text
+quickhand grants | revoke [ID]                     what is granted, and the end of one grant or of all
 quickhand wait PREDICATE [--app NAME] [--limit MS]  until it holds: the words after expect, 5000 ms when not said
 quickhand look REF | --app NAME --out FILE         an image, for what the text does not say. It writes a new file
 quickhand approve ID                               shows the Touch ID sheet for one step that waits for a person

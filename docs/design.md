@@ -383,6 +383,11 @@ So neither may count as human approval.
    No approval, grant or policy is ever read from screen content.
    Values of secure fields are never read or printed.
 
+**Grants.** Sending while nobody is there needs a person's leave given before.
+A grant is a signature over one recipient, a time and a number of messages, and it covers any text, so whoever can use the engine can use up the rest of it.
+That is why it is small, ends by itself, and exists for sending and nothing else: a wrong message can be explained, a deletion or a payment cannot be taken back.
+It is kept in memory only, for the same reason as the key.
+
 **The human presence check.** The candidates, and what is known about each on the development machine (Touch ID, macOS 26.4.1, from `bench/trial/presence_check.swift`).
 
 | Candidate | What it would prove | State |

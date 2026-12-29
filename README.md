@@ -26,6 +26,7 @@ Once that file has an `allow` line, only the listed apps can be read, too.
 Sending, submitting, deleting, paying, unlabeled buttons, password fields, Return and unknown shortcuts are refused.
 A line `sensitive touchid` in that file makes each of them wait for your finger instead: `quickhand approve ID` shows the Touch ID sheet with the exact step, and the approval is good for that step, once, within 5 minutes.
 `quickhand send FIELD TEXT to RECIPIENT` sends one message and answers `sent`, `not_sent` or `unknown`, after reading the conversation. An unknown one is never sent again without your finger.
+To send while you are away, give leave ahead of time with one finger: `quickhand grant FIELD to RECIPIENT --minutes 60 --count 5`. It is for that recipient and for sending only, and `quickhand revoke` ends it.
 Run `swift run -c release presence` once before you switch it on: it shows you that the sheet cannot be passed without a finger on your Mac.
 This guards against a mistaken agent, not against hostile software running as you, see `docs/design.md`, D12.
 Every action is logged in `actions.jsonl` next to that file, without typed text.
