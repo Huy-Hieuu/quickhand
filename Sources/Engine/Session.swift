@@ -7,7 +7,13 @@ public struct Reply: Codable, Equatable {
     public var times: Times?
     /// Only from `look`.
     public var image: Picture?
-    public init(ok: Bool, text: String) { self.ok = ok; self.text = text }
+    /// The first word of what happened: `ok`, an error code of spec 3.7, the verdict of the last step, or what became of a message.
+    public var code: String?
+    /// Why a message was not sent, as such a word.
+    public var why: String?
+    /// How many steps of `act` ended in `ok`.
+    public var done: Int?
+    public init(ok: Bool, text: String, code: String? = nil, why: String? = nil, done: Int? = nil) { self.ok = ok; self.text = text; self.code = code; self.why = why; self.done = done }
 }
 
 /// One error line: a code from the closed list of spec 3.7, a plain reason, then the next useful call (R30).
@@ -32,6 +38,8 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
     let grants: Grants
     /// Without one there are no images.
     public var camera: (any Camera)?
+    /// The request that is answered now came from a script, so nobody is asked for anything.
+    var headless = false
     private var lastApps: [String: (App, UInt64)] = [:]
 
     /// The policy is asked for on every request, so a change to it counts at once. Without one nothing can be operated.
@@ -50,7 +58,8 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
         reader = Reader(tree)
     }
 
-    public func answer(_ args: [String], client: String, times: Bool = false) -> Reply {
+    public func answer(_ args: [String], client: String, times: Bool = false, headless: Bool = false) -> Reply {
+        self.headless = headless
         meter.reset()
         var reply = meter.clock(\.total) { answer(args, client) }
         if times { reply.times = meter.times }
@@ -60,6 +69,7 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
     private func answer(_ args: [String], _ client: String) -> Reply {
         do {
             let args = try Arguments(args)
+            if headless, !Headless.verbs.contains(args.verb) { throw Failure(.bad_request, "\(quote(args.verb)) is not there without a person, headless has: " + Headless.verbs.sorted().joined(separator: ", ")) }
             if args.verb == "approve" { return Reply(ok: true, text: try approve(args, client)) }
             if args.verb == "grant" { return Reply(ok: true, text: try grant(args, client)) }
             if args.verb == "grants" { try args.only(0, []); return Reply(ok: true, text: listGrants()) }
@@ -68,8 +78,8 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
             if args.verb == "send" { return try send(args.words, client) }
             return args.verb == "act" ? try act(args.words, client) : args.verb == "wait" ? try wait(args, client) : Reply(ok: true, text: try run(args, client))
         }
-        catch let error as Failure { return Reply(ok: false, text: "\(error.code.rawValue) \(error.reason)") }
-        catch { return Reply(ok: false, text: "bad_request") }
+        catch let error as Failure { return Reply(ok: false, text: "\(error.code.rawValue) \(error.reason)", code: error.code.rawValue) }
+        catch { return Reply(ok: false, text: "bad_request", code: "bad_request") }
     }
 
     /// The approvals, or nil while sensitive actions are off, and then nothing can be asked for or approved (R34).
@@ -165,7 +175,7 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
             shown[client]![window] = now.lines
             out.append(diff(from: before, to: now))
         }
-        return Reply(ok: held == true, text: out.joined(separator: "\n"))
+        return Reply(ok: held == true, text: out.joined(separator: "\n"), code: held == true ? "ok" : "timeout")
     }
 
     private func see(ref: String, full: Bool) throws -> String {
@@ -285,11 +295,12 @@ struct Arguments {
     private var options: [String: String] = [:]
     private static let flags: Set = ["all", "full"]
 
-    init(_ args: [String]) throws {
+    /// `byPosition` false: the options of a `send` are read as options.
+    init(_ args: [String], byPosition: Bool = true) throws {
         var rest = args[...]
         verb = rest.popFirst() ?? ""
         // The steps of `act` are read by position, so nothing in them is taken for an option too early. So is the text of `send`.
-        if verb == "act" || verb == "send" { words = Array(rest); return }
+        if byPosition, verb == "act" || verb == "send" { words = Array(rest); return }
         while let arg = rest.popFirst() {
             // After "--" everything is a word, so a text to find may start with dashes.
             if arg == "--" { words += rest; break }

@@ -3,10 +3,14 @@ import Foundation
 /// The words of one `send`: FIELD TEXT to RECIPIENT, then --button REF, --via event and --limit MS.
 struct Sending {
     var field: String, text: String, to: String, button: String?, via: Via?, limit = 5000
+    /// Set, `to` is a name and the field is looked for.
+    var app: String?, window: String?
 
-    static let usage = "send FIELD TEXT to RECIPIENT, all but the text are refs. RECIPIENT is the element that shows who gets it, such as the name above the conversation"
+    static let usage = "send FIELD TEXT to RECIPIENT, or send --app NAME TEXT to RECIPIENT with the name as it stands above the conversation. In the first form all but the text are refs. RECIPIENT is the element that shows who gets it, such as the name above the conversation"
 
     init(_ words: [String]) throws {
+        var words = words
+        if words.first == "--app", words.count > 1 { app = words[1]; words.replaceSubrange(0...1, with: [""]) }
         guard words.count >= 4, words[2] == "to" else { throw Failure(.bad_request, Self.usage) }
         (field, text, to) = (words[0], words[1], words[3])
         if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { throw Failure(.bad_request, "there is no text to send") }
@@ -15,6 +19,7 @@ struct Sending {
             guard let value = rest.popFirst() else { throw Failure(.bad_request, "\(quote(word)) needs a value, or is not understood: " + Self.usage) }
             switch word {
             case "--button": button = value
+            case "--window" where app != nil: window = value
             case "--via" where value == "event": via = .event
             case "--limit":
                 guard let ms = Int(value), 1...10_000 ~= ms else { throw Failure(.bad_request, "--limit is 1 to 10000 milliseconds") }
@@ -33,11 +38,15 @@ extension Session {
     func send(_ words: [String], _ client: String) throws -> Reply {
         let it = try Sending(words)
         // All that `deliver` throws, it throws before the app was touched.
-        do { return try deliver(it, client) } catch let failure as Failure { return Reply(ok: false, text: "\(Outcome.not_sent) \(failure.code) \(failure.reason)") }
+        do { return try deliver(it, client) } catch let failure as Failure {
+            return Reply(ok: false, text: "\(Outcome.not_sent) \(failure.code) \(failure.reason)", code: Outcome.not_sent.rawValue, why: failure.code.rawValue)
+        }
     }
 
     private func deliver(_ it: Sending, _ client: String) throws -> Reply {
         try permitted()
+        var it = it
+        if let app = it.app { (it.field, it.to) = try conversation(app: app, window: it.window, with: it.to) }
         guard let window = reader.window(of: it.field) else { throw Failure(.not_found, "no such ref, refs come from see and find") }
         let app = try inScope(window, toOperate: true)
         var record = Record(time: 0, client: client, step: "send", ref: it.field, app: app.bundle, window: reader.name(window: window)?.label ?? "", role: "recipient", label: "", decision: "")
@@ -46,9 +55,17 @@ extension Session {
             do { try self.log(record) } catch { throw Failure(.refused, "no action without a log: \(error)") }
         }
         /// The last word about it. What happened has to be said even when it cannot be logged any more.
-        func end(_ outcome: Outcome, _ text: String) -> Reply {
+        func end(_ outcome: Outcome, _ text: String, _ why: String? = nil) -> Reply {
             try? log(outcome.rawValue)
-            return Reply(ok: outcome == .sent, text: "\(outcome) \(text)")
+            return Reply(ok: outcome == .sent, text: "\(outcome) \(text)", code: outcome.rawValue, why: why)
+        }
+        func not(_ error: Error) -> Reply {
+            let (why, text) = switch error {
+            case let stop as Stopped: (stop.code, "\(stop.verdict) \(stop.reason)")
+            case let failure as Failure: (failure.code.rawValue, "\(failure.code) \(failure.reason)")
+            default: ("refused", "\(error)")
+            }
+            return end(.not_sent, text + leftover(it), why)
         }
 
         let to: Recipient
@@ -64,7 +81,7 @@ extension Session {
         } catch let stop as Stopped {
             try log(stop.verdict == .refused ? "refused" : stop.verdict.rawValue)
             // Nothing has reached the app, so this is certain.
-            return Reply(ok: false, text: "\(Outcome.not_sent) \(stop.verdict) \(stop.reason)")
+            return Reply(ok: false, text: "\(Outcome.not_sent) \(stop.verdict) \(stop.reason)", code: Outcome.not_sent.rawValue, why: stop.code)
         }
 
         // From here on the app is touched. Whatever goes wrong before the press means that nothing was sent.
@@ -86,7 +103,7 @@ extension Session {
             let reading = try read(window)
             if let why = reading.stopped { throw Stopped(verdict: .refused, reason: "the window cannot be read to its end (\(why)), so a send could not be proven") }
             before = Self.count(it.text, in: reading)
-        } catch { return end(.not_sent, reason(error) + leftover(it)) }
+        } catch { return not(error) }
 
         let start = DispatchTime.now().uptimeNanoseconds
         do {
@@ -95,12 +112,7 @@ extension Session {
                 try log("grant=\(grant) left=\(now.left)")
             }
             _ = try perform(try Step.parse(["press", button])[0], client, &course, pass: still)
-        } catch let stop as Stopped {
-            return end(.not_sent, reason(stop) + leftover(it))
-        } catch {
-            // These too are only thrown before the delivery.
-            return end(.not_sent, reason(error) + leftover(it))
-        }
+        } catch { return not(error) }       // only thrown before the delivery
         while true {
             // Both signs are needed: the text left the field, and the conversation shows it once more than before.
             if let now = try? read(window), now.stopped == nil, !now.lines.contains(where: { $0.kind == .field && $0.value == .text(it.text) }), Self.count(it.text, in: now) > before {
@@ -123,6 +135,7 @@ extension Session {
         if answer.good { return nil }
         // What may have been sent already is not repeated on a grant: that takes a person who has looked.
         if !again, let grant = grants.fitting(to) { return grant.terms.id }
+        if headless { throw Stopped(verdict: .refused, reason: "class=send\nwould \(would), and " + (again ? "that takes a person who has looked" : "there is no grant for this recipient. A person gives one with: quickhand grant")) }
         if [it.text, to.label, app.name].contains(where: { $0.unicodeScalars.count > Line.limit }) {
             throw Stopped(verdict: .refused, reason: "class=send\nwould \(would), and that is too long for a person to see it whole before approving")
         }
@@ -197,14 +210,6 @@ extension Session {
         if now.isEmpty { return "\nThe field is empty." }
         if now == it.text, !desktop.locked, tree.write(handle, .text("")) == .done, (try? empty(it.field)) == true { return "\nThe text was taken out of the field again." }
         return "\nThe field still holds a text, a person or a set step has to empty it."
-    }
-
-    private func reason(_ error: Error) -> String {
-        switch error {
-        case let stop as Stopped: "\(stop.verdict) \(stop.reason)"
-        case let failure as Failure: "\(failure.code) \(failure.reason)"
-        default: "\(error)"
-        }
     }
 
     private static func key(_ app: App, _ to: Recipient, _ text: String) -> String { Claim.digest([app.bundle, to.label, text]) }

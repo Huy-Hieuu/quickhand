@@ -138,6 +138,45 @@ class Engine(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertRegex(r.stderr, "^(no_permission|screen_locked|not_found) ")
 
+    def test_headless_is_one_line_and_a_code(self):
+        def run(*args):
+            r = self.run_client("--headless", *args)
+            self.assertEqual((r.stderr, r.stdout.count("\n")), ("", 1), args)
+            said = json.loads(r.stdout)
+            self.assertEqual((said["exit"], said["ok"]), (r.returncode, r.returncode == 0), args)
+            return said
+        self.assertEqual(run("apps")["exit"], 6)            # no engine, and a bare binary starts none
+        self.assertEqual(run("send", "--app", "x", "hi", "to", "y")["code"], "no_engine")
+        self.serve()
+        self.assertEqual(run("apps")["code"], "ok")
+        self.assertEqual(run("act", "press")["exit"], 2)
+        for verb in ["approve", "grant", "serve", "mcp", "nope"]: self.assertEqual(run(verb)["exit"], 2)
+        self.assertEqual(run()["exit"], 2)
+        sent = run("send", "--app", "no such app", "hi", "to", "y")
+        self.assertEqual(sent["code"], "not_sent")
+        self.assertIn(sent["why"], ["no_permission", "screen_locked", "not_found"])
+        self.assertEqual(run("grants")["text"], "(no grants)")
+        self.assertEqual(run("look", "--app", "x")["exit"], 2)
+        self.assertEqual(run("stop")["text"], "stopped")
+
+    def test_an_engine_that_goes_leaves_a_send_unknown(self):
+        """The request was taken and no answer came, so it may have been done. Never `not_sent`, which would invite a second try."""
+        server = socket.socket(socket.AF_UNIX)
+        self.addCleanup(server.close)
+        server.bind(self.dir + "/engine.sock")
+        server.listen(1)
+        def drop():
+            for _ in range(2):
+                c, _ = server.accept()
+                c.recv(65536)
+                c.close()
+        t = threading.Thread(target=drop, daemon=True)
+        t.start()
+        r = self.run_client("--headless", "send", "--app", "x", "hi", "to", "y")
+        self.assertEqual((r.returncode, json.loads(r.stdout)["code"]), (3, "unknown"))
+        self.assertEqual(self.run_client("--headless", "see", "--app", "x").returncode, 6)
+        t.join(5)
+
     def test_look_leaves_no_file_behind(self):
         """Without the permission or a window there is no image, and then no empty file either. A file that exists is never written over."""
         self.serve()
@@ -208,6 +247,8 @@ class Engine(unittest.TestCase):
         self.assertEqual(len(pids), 1)
         parent = subprocess.run(["ps", "-o", "ppid=", "-p", pids[0]], capture_output=True, text=True).stdout.strip()
         self.assertEqual(parent, "1")
+        # No icon in the Dock and none in the menu bar: the system knows it as a background app.
+        self.assertIn('"UIElement"', subprocess.run(["lsappinfo", "info", "-only", "ApplicationType", pids[0]], capture_output=True, text=True).stdout)
         report = self.run_client("doctor", binary=binary).stdout
         self.assertIn("started by the system", report)
         self.assertIn("signature: ", report)

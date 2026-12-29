@@ -179,6 +179,14 @@ Over MCP it is an `act` call with this one step.
   Revoking needs no finger and works while the screen is locked.
   Taking the line `sensitive touchid` out of the policy stops every grant at once.
 
+#### Without a person: headless
+
+- **R57.** `--headless` before a verb gives one line of JSON on stdout, nothing on stderr, and the exit code of the table in `headless.md`.
+  Code 3 is given whenever something may have happened, also when the engine goes away after it took an action.
+- **R58.** For such a call nobody is asked: no sheet, no id to approve. What would need a finger is refused, and a `send` needs a grant.
+- **R59.** `send --app NAME TEXT to RECIPIENT` finds the conversation by the name above it, written exactly as it stands there.
+  Two apps, windows or fields that fit are `ambiguous`, and none is picked.
+
 #### All steps
 
 - **R22.** One `act` call carries up to 16 steps, runs them in order, and stops at the first step that does not end in `ok`.
