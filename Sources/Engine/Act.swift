@@ -32,6 +32,8 @@ struct Course<Handle: Hashable> {
     var touched = Set<Handle>()
     /// Read since the last delivery, so still what is on the screen.
     var fresh: [Handle: Reading] = [:]
+    /// Where a step did its work outside the window, so "no change" there is no news and would read as a failure.
+    var outside = Set<Handle>()
 }
 
 extension Session {
@@ -66,7 +68,8 @@ extension Session {
         for (window, title, lines) in course.windows where course.touched.contains(window) {
             if course.touched.count > 1 { out.append("in \(quote(title)):") }
             if let now = course.fresh[window] ?? (try? read(window)) {
-                out.append(meter.clock(\.text) { diff(from: lines, to: now) })
+                let changes = meter.clock(\.text) { diff(from: lines, to: now) }
+                if !(course.outside.contains(window) && changes.hasPrefix("(no change")) { out.append(changes) }
                 if shown[client]?[window] != nil { shown[client]![window] = now.lines }
             } else if desktop.locked { out.append("the screen is locked, so the window cannot be read") }
             else if case .dead = tree.look(window) { out.append("- \(quote(title)) is gone") }
@@ -192,6 +195,9 @@ extension Session {
             }
             try open { before! }
             let windows = Set(desktop.windows(of: app) ?? [])
+            // What only looks at the window has no effect elsewhere that is worth a word.
+            let reaches = [.press, .key, .menu].contains(step.verb) || step.verb == .select && target.line.kind == .menuitem
+            let everywhere = reaches ? desktop.allWindows() : [:]
             // An expectation that is true already proves nothing about the step.
             let heldBefore = step.expect.flatMap { holds($0, app, before) } == true
 
@@ -248,12 +254,40 @@ extension Session {
             if holding { holding = false; clip = clipboard?.putBack() }
             // The element was asked after the window was read, so the diff has to be newer than that.
             if step.expect?.needsRead == false { course.fresh = [:] }
-            let opened = (desktop.windows(of: app) ?? []).filter { !windows.contains($0) }
-            var (verdict, reason) = judge(step, target, before, after, !opened.isEmpty)
+            var opened: [T.Handle] = []
+            /// What happened outside the window of the step, or nil. It says what was seen, and nothing about a window it may not read.
+            // shortcut: a window that another app opens by itself in the same moment looks the same, so it is named as what it is
+            func outside() -> String? {
+                guard let now = desktop.windows(of: app) else { return nil }
+                opened = now.filter { !windows.contains($0) }
+                if !opened.isEmpty { return "a new window opened" }
+                guard reaches else { return nil }
+                if windows.contains(where: { $0 != target.window && !now.contains($0) && { if case .dead = tree.look($0) { true } else { false } }($0) }) { return "another window of the app closed" }
+                let new = desktop.allWindows().filter { $0.value.shown && everywhere[$0.key] == nil }.map(\.value.pid)
+                if new.contains(app.pid) { return "the app opened a sheet or panel" }
+                guard let other = new.min() else { return nil }
+                let name = desktop.app(other).flatMap { (try? policy().reads($0)) == true ? quote($0.name) : nil }
+                return "\(name ?? "another app") opened a window right after"
+            }
+            var elsewhere = outside()
+            var (verdict, reason) = judge(step, target, before, after, elsewhere != nil)
+            if reaches, step.expect == nil, verdict == .no_change, delivery == .done {
+                // Opening a window takes an app longer than the quiet moment that ends a step.
+                let end = DispatchTime.now().uptimeNanoseconds + UInt64(min(patience, step.limit)) * 1_000_000
+                while elsewhere == nil, DispatchTime.now().uptimeNanoseconds < end { usleep(50_000); elsewhere = outside() }
+                after = look()
+                (verdict, reason) = judge(step, target, before, after, elsewhere != nil)
+                if verdict == .no_change { reason = "the app took it, and no effect is seen in or outside this window" }
+            }
+            if let elsewhere, verdict == .ok {
+                let still = before.flatMap { was in after.map { calm(was, step.verb) == calm($0, step.verb) } } ?? false
+                if still || target.window == nil { reason = "outside this window: " + elsewhere }
+                if still, let window = target.window { course.outside.insert(window) }
+            }
             if delivery == .unknown { (verdict, reason) = (.unverified, "the app did not answer in time, the step may have happened") }
             if let expect = step.expect, let held {
                 if held == nil { (verdict, reason) = (.unverified, "it cannot be told whether \(expect.words)") }
-                else if held == false { (verdict, reason) = (.failed, "expected \(expect.words)") }
+                else if held == false { (verdict, reason) = (.failed, "expected \(expect.words)" + (elsewhere.map { ", and outside this window: " + $0 } ?? "")) }
                 else if !heldBefore { (verdict, reason) = (.ok, "") }
                 else if verdict != .ok && reason.isEmpty { reason = "\(expect.words) was true before already" }
             }

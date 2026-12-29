@@ -305,7 +305,8 @@ Falsifier X4 measures how much the limit costs, and the owner decides with the n
 
 - `ok`: the expectation held, or for a step without one, the natural effect was seen (the value reads back, the checkbox flipped, a window opened).
 - `no_change`: the tree was readable and no change was seen.
-  That is not proof that nothing happened: the effect can be late, off screen or outside the window.
+  That is not proof that nothing happened: the effect can be late or off screen.
+  One outside the window is looked for too, and is `ok` with the words `outside this window` (R24a in `spec.md`).
 - `failed`: the expectation was checked and did not hold.
   The step may still have had a partial or another effect.
 - `unverified`: the engine could not observe the effect, for example in a window with no tree.

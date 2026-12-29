@@ -6,7 +6,8 @@ final class FakeDesktop: Desktop {
     var lists = 0
     func apps() -> [App] { lists += 1; return running }
     func app(_ pid: Int32) -> App? { running.first { $0.pid == pid } }
-    func windows(of app: App) -> [Int]? { open[app.pid] }
+    var onWindows = {}
+    func windows(of app: App) -> [Int]? { onWindows(); return open[app.pid] }
     var owners: [Int: App] = [:], front: Int32 = 1, back: [Int32] = []
     func isMain(_ window: Int, of app: App) -> Bool { open[app.pid]?.first == window }
     var menu: Int?
@@ -14,6 +15,8 @@ final class FakeDesktop: Desktop {
     func isFront(_ app: App) -> Bool { front == app.pid }
     func top() -> Int32? { front }
     func bringBack(_ pid: Int32) -> Bool { front = pid; back.append(pid); return true }
+    var screen: [Int: (pid: Int32, shown: Bool)] = [:]
+    func allWindows() -> [Int: (pid: Int32, shown: Bool)] { screen }
     func owner(of handle: Int) -> App? { owners[handle] ?? running.first { open[$0.pid]?.contains(handle) == true } ?? running.first }
 }
 

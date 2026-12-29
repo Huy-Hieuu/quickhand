@@ -74,6 +74,8 @@ class Fixture: NSObject {
     /// Logs the contents first: a value written through accessibility posts no change event, and this still shows it.
     func reset() {
         let before = contents
+        other?.close()
+        other = nil
         clear()
         changes = 0
         status.stringValue = "Changes: 0"
@@ -84,6 +86,15 @@ class Fixture: NSObject {
     func show() { window.makeKeyAndOrderFront(nil) }
 
     func menuItem() { Log.write("menu", ["target": "Export"]) }
+
+    /// An effect outside the window: a second one opens, behind and with nothing in it. The next reset takes it away.
+    func openAnother() {
+        let other = FixtureWindow(title: "Another", size: NSSize(width: 240, height: 120))
+        self.other = other
+        other.orderBack(nil)
+        Log.write("window_open", ["target": other.title])
+    }
+    private var other: FixtureWindow?
     func selfTest() {}
 }
 
