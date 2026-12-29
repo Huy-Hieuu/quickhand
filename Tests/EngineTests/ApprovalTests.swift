@@ -28,6 +28,7 @@ private final class Counter {
     }, approvals: Approvals({ [finger] in finger }, now: { [unowned self] in now }))
 
     init() {
+        o.policy += "\nsensitive touchid"
         o.i.t.nodes[o.i.send]!.facts.enabled = true
         _ = ask("see", "--app", "ledger")
     }
@@ -62,6 +63,7 @@ private final class Counter {
         ("the title", { $0.o.i.t.nodes[$0.o.i.window]!.facts.title = "Invoice 0043" }),
         ("a step", { _ = $0.ask("act", "press", $0.ref("Details"), as: "b") }),
         ("the scope", { $0.o.policy = "" }),
+        ("the switch", { $0.o.policy = "allow org.example.ledger" }),
         ("the label", { $0.o.i.t.nodes[$0.o.i.send]!.facts.title = "Send all" }),
         ("the element", { $0.o.i.t.nodes[$0.o.i.send] = nil }),
         ("disabled", { $0.o.i.t.nodes[$0.o.i.send]!.facts.enabled = false }),
@@ -118,11 +120,24 @@ private final class Counter {
     #expect(c.ask("act", "key", amount, "return").text.contains("needs_permission"))
 }
 
-/// What ships: no presence, no approvals, and the verb says so.
-@Test func theEngineThatShipsApprovesNothing() {
-    let o = Office()
-    #expect(o.session.approvals == nil)
-    #expect(o.ask("approve", "00000000").text == "refused sensitive actions are off, so there is nothing to approve")
+/// What ships without a line in the policy: nobody is asked, and the verb says so.
+@Test func withoutTheLineNobodyIsAsked() {
+    let c = Counter(), send = c.ref("Send")
+    c.o.policy = "allow org.example.ledger"
+    #expect(c.ask("act", "press", send).text.contains("sensitive actions are off"))
+    #expect(c.ask("approve", "00000000").text == "refused sensitive actions are off, so there is nothing to approve")
+    #expect(c.finger.asked.isEmpty && c.o.i.t.did.isEmpty)
+}
+
+/// The line alone is not a person: it makes a step wait and lets none through. A word it does not know closes everything.
+@Test func theLineAloneLetsNothingThrough() {
+    let c = Counter(), send = c.ref("Send")
+    for _ in 0..<3 { #expect(c.ask("act", "press", send).text.contains("needs_permission")) }
+    #expect(c.finger.asked.isEmpty && c.o.i.t.did.isEmpty)
+    for line in ["sensitive on", "sensitive", "sensitive touchid always"] {
+        c.o.policy = "allow org.example.ledger\n" + line
+        #expect(c.ask("act", "press", send).text.hasPrefix("out_of_scope "), "\(line)")
+    }
 }
 
 /// Also when the step then ends before anything is delivered, which is what clears the rest.

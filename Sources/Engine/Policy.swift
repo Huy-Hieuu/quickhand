@@ -6,11 +6,13 @@ public struct Policy {
     /// Bundle ids. Empty means: read any app that is not denied, operate none.
     private var allowed = Set<String>()
     private var denied = Policy.never
+    /// Whether a sensitive step may ask for a finger. It lets nothing through by itself: without this line no one is asked, and with it nothing runs without one.
+    private(set) var asks = false
     private var verbs = ["send", "submit", "post", "publish", "delete", "remove", "erase", "pay", "buy", "purchase", "order", "transfer", "confirm", "signin"]
 
     public init() {}
 
-    /// Lines of `allow BUNDLE_ID`, `deny BUNDLE_ID` and `verb WORD`, and `#` for a comment. A line it does not know closes everything.
+    /// Lines of `allow BUNDLE_ID`, `deny BUNDLE_ID`, `verb WORD` and `sensitive touchid`, and `#` for a comment. A line it does not know closes everything.
     public init(_ text: String) throws {
         for (n, line) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
             let line = line.trimmingCharacters(in: .whitespaces)
@@ -22,6 +24,7 @@ public struct Policy {
             case "allow": allowed.insert(parts[1].lowercased())
             case "deny": denied.append(parts[1].lowercased())
             case "verb" where !Self.letters(parts[1]).isEmpty: verbs.append(Self.letters(parts[1]))
+            case "sensitive" where parts[1].lowercased() == "touchid": asks = true
             default: throw bad
             }
         }

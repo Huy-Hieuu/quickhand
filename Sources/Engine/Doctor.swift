@@ -10,6 +10,8 @@ public struct Health {
     /// Who signed the app, nil for an ad hoc signature, which is another one after every build (R40).
     public var signer: String?
     public var app: String, policy: String, directory: String
+    /// Whether a sensitive step may ask for a finger, and why nobody could give one.
+    public var asks = false, noFinger: String?
 
     public init(accessibility: Bool, events: Bool, recording: Bool, locked: Bool, ownIdentity: Bool, signer: String?, app: String, policy: String, directory: String) {
         self.accessibility = accessibility; self.events = events; self.recording = recording; self.locked = locked
@@ -19,10 +21,13 @@ public struct Health {
     /// Every call here only asks. None of them can raise a system prompt.
     public static func now(_ directory: String) -> Health {
         let policy: String
-        do { policy = try Policy.load(directory).summary } catch { policy = "nothing is allowed: " + ((error as? Failure)?.reason ?? "\(error)") }
-        return Health(accessibility: AXIsProcessTrusted(), events: CGPreflightPostEventAccess(), recording: CGPreflightScreenCaptureAccess(),
+        var asks = false
+        do { let it = try Policy.load(directory); (policy, asks) = (it.summary, it.asks) } catch { policy = "nothing is allowed: " + ((error as? Failure)?.reason ?? "\(error)") }
+        var health = Health(accessibility: AXIsProcessTrusted(), events: CGPreflightPostEventAccess(), recording: CGPreflightScreenCaptureAccess(),
                       locked: (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool ?? false,
                       ownIdentity: getppid() == 1 && Bundle.main.bundlePath.hasSuffix(".app"), signer: signer(), app: Bundle.main.bundlePath, policy: policy, directory: directory)
+        (health.asks, health.noFinger) = (asks, EnclavePresence.missing)
+        return health
     }
 
     /// The name of the certificate this process was signed with.
@@ -41,6 +46,11 @@ public struct Health {
         return real.hasSuffix(".app") && (real.hasPrefix("/tmp/") || real.hasPrefix("/private/tmp/"))
     }
 
+    private var sensitive: String {
+        guard asks else { return "off. To let a step ask for your finger, each time: a line `sensitive touchid` in policy.txt" }
+        return noFinger.map { "refused, \($0)" } ?? "each one asks for a finger: quickhand approve ID"
+    }
+
     public var reply: Reply {
         let who = ownIdentity ? "Quickhand" : "the app that the engine was started from, such as your terminal"
         func line(_ name: String, _ granted: Bool, _ why: String, _ pane: String) -> String {
@@ -57,7 +67,7 @@ public struct Health {
                           : "started by another program, so the permissions are that program's. For its own: quickhand stop, then any other command"),
             "signature: " + (signer.map { "\(quote($0)), a rebuild with the same one keeps the permissions" }
                              ?? "ad hoc, so a rebuild loses the permissions. To keep them, see docs/signing.md"),
-            "apps: \(policy)", "sensitive actions: off", "files: \(directory)",
+            "apps: \(policy)", "sensitive actions: " + sensitive, "files: \(directory)",
         ]).joined(separator: "\n"))
     }
 }

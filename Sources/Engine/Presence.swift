@@ -12,12 +12,16 @@ public struct PresenceError: Error, CustomStringConvertible {
 public final class EnclavePresence {
     private let key: SecureEnclave.P256.Signing.PrivateKey
 
+    /// Why no finger could be asked for on this Mac now, or nil. Never prompts.
+    public static var missing: String? {
+        var error: NSError?
+        if SecureEnclave.isAvailable, LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error) { return nil }
+        return "no usable fingerprint sensor" + (error.map { " (\($0.code))" } ?? "")
+    }
+
     /// Fails on a Mac without a usable sensor and while the screen is locked, and then nothing can be approved. Never prompts.
     public init() throws {
-        var error: NSError?
-        guard SecureEnclave.isAvailable, LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error) else {
-            throw PresenceError(description: "no usable fingerprint sensor" + (error.map { " (\($0.code))" } ?? ""))
-        }
+        if let missing = Self.missing { throw PresenceError(description: missing) }
         // The finger set of now: one that is enrolled later cannot use this key. No password in its place.
         guard let access = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, [.privateKeyUsage, .biometryCurrentSet], nil) else {
             throw PresenceError(description: "the key cannot be protected")

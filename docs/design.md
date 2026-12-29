@@ -1,6 +1,6 @@
 # Design
 
-Status: the engine can read, it cannot act yet.
+Status: the engine reads and acts in the background. What needs a person is off by default, see D12.
 Evidence for every choice is in `research.md`.
 Numbers the design must reach, and the results that would prove it wrong, are in `spec.md`.
 
@@ -372,7 +372,8 @@ So neither may count as human approval.
    No label ever makes a step allowed that another rule stops.
 3. **Sensitive actions are off until human presence is proven by the system.**
    An action is sensitive when it would send, submit, post, delete, pay, buy, or type into a secure field.
-   Until the check below is built and verified, every such step is `refused` and there is no command, setting or flag that turns it on.
+   Every such step is `refused` until the person's own policy file says `sensitive touchid`.
+   That line proves nobody and lets nothing through: it turns the refusal into a question that only a finger answers, step by step.
 4. **An approval is a signature over the exact step.**
    It names app, window, element and text, works once and expires.
    A target that is ambiguous, gone or rebuilt since the approval ends it.
@@ -391,7 +392,7 @@ So neither may count as human approval.
 | `LAContext.evaluatePolicy(.deviceOwnerAuthentication)` and Authorization Services | Someone knew the password. Software that knows it could type it | Not accepted |
 | `quickhand approve` in a shell, an ordinary dialog, a notification button | Nothing about a person | Not accepted |
 
-Before the first sensitive step may run, all of these have to be shown on a real machine and written down: a finger approves, no finger refuses, accessibility actions and posted events cannot complete the sheet, the sheet names the exact step, and a signature for one step is refused for another.
+Before a person switches it on, all of these have to be shown on a real machine and written down: a finger approves, no finger refuses, accessibility actions and posted events cannot complete the sheet, the sheet names the exact step, and a signature for one step is refused for another.
 Added to that list: a match does not carry over to the next signature, and a finger that is not enrolled is refused.
 `swift run -c release presence RESULT.json` asks a person through all of it and writes the result.
 A line that could not be tried counts as not shown.
@@ -402,7 +403,7 @@ The key cannot be made while the screen is locked (error -25308), so the engine 
 The key pair exists only in the memory of the running engine, so there is no stored public key to replace.
 The check proves a person to the engine, not to a machine that is already lost.
 
-**Cost.** Sending and submitting do not work at first, and the benchmark tasks that need them are reported as not supported.
+**Cost.** Sending and submitting need a person at the Mac for every step, and the benchmark tasks that need them are reported as not supported.
 The verb list will have false positives, which cost a refusal, and false negatives, which are the real risk: a button that sends and is called "Go" is not recognised.
 It is a guard rail, not a proof, and the documentation must say so.
 

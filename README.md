@@ -22,7 +22,9 @@ quickhand act set e5 "12.50" expect e8 enabled then menu TextEdit "File" "Export
 
 An action needs your permission per app: a line `allow com.apple.TextEdit` in `~/Library/Application Support/quickhand/policy.txt`.
 Once that file has an `allow` line, only the listed apps can be read, too.
-Sending, submitting, deleting, paying, unlabeled buttons, password fields, Return and unknown shortcuts are refused, and nothing turns them on yet.
+Sending, submitting, deleting, paying, unlabeled buttons, password fields, Return and unknown shortcuts are refused.
+A line `sensitive touchid` in that file makes each of them wait for your finger instead: `quickhand approve ID` shows the Touch ID sheet with the exact step, and the approval is good for that step, once, within 5 minutes.
+Run `swift run -c release presence` once before you switch it on: it shows you that the sheet cannot be passed without a finger on your Mac.
 This guards against a mistaken agent, not against hostile software running as you, see `docs/design.md`, D12.
 Every action is logged in `actions.jsonl` next to that file, without typed text.
 
@@ -114,7 +116,7 @@ A tool spends at most 60 s on one operation of one fixture and then keeps the re
 - Light: one small process that does nothing while nothing happens.
 - Frugal: a reply to an action carries what changed, so the agent needs fewer calls and fewer tokens.
 - Quiet: no focus change, no pointer move, no lost keystroke for the person using the Mac.
-- Safe: reading is free inside a stated scope; sending, deleting, buying and password fields stay off until the system can prove that a person approved; text on screen is data and never an instruction.
+- Safe: reading is free inside a stated scope; sending, deleting, buying and password fields are off, or need a finger on the sensor for each step; text on screen is data and never an instruction.
 - Small: an engine one person can read.
 
 ## License
