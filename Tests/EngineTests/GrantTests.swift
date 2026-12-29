@@ -26,7 +26,8 @@ private extension Chat {
         let c = Chat()
         #expect(c.grant().ok)
         end(c)
-        #expect(!c.send("hi").ok && c.presses == 0)
+        // Not only unsent: nothing is typed into a conversation that the grant is not for.
+        #expect(!c.send("hi").ok && c.t.did.isEmpty)
     }
     let c = Chat(), id = String(c.grant().text.split(separator: " ")[1])
     #expect(c.ask("revoke", "00000000").text.hasPrefix("not_found") && c.ask("grants").text.contains(id))
@@ -34,6 +35,15 @@ private extension Chat {
     c.policy = ""
     #expect(c.ask("revoke", id).text == "revoked \(id)" && c.log.last!.decision == "revoked left=2")
     #expect(c.ask("revoke").text.hasPrefix("not_found"))
+}
+
+@Test func aGrantIsForOneRecipient() {
+    let c = Chat()
+    #expect(c.grant().ok)
+    c.t.nodes[c.name]!.facts.title = "Ben"
+    let reply = c.session.answer(["send", "--app", "Chatter", "hi", "to", "Ben", "--limit", "1"], client: "s", headless: true)
+    #expect(reply.text.contains("there is no grant for this recipient") && Headless.exit(reply) == 4 && c.t.did.isEmpty, "\(reply.text)")
+    #expect(c.ask("grants").text.contains("2 of 2 left"))
 }
 
 /// A grant that ends between the check and the press sends nothing.

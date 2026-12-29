@@ -136,6 +136,22 @@ final class Chat {
     #expect(c.send("hi").ok)
 }
 
+@Test func aSendSaysWhatThePersonNoticed() {
+    let c = Chat()
+    c.t.onPress[c.button] = { [c] in c.arrive(); c.desktop.front = 7 }
+    #expect(c.approve(c.send("hi")).ok)
+    let reply = c.send("hi")
+    #expect(reply.ok && reply.text.contains("\ndisrupted: the app came to the front, and the one before it was put back"), "\(reply.text)")
+}
+
+@Test func aTextThatDoesNotArriveIsNotSentForSure() {
+    let c = Chat()
+    c.t.onWrite = { [c] h, _ in c.t.nodes[h]!.value = .text("other") }
+    #expect(c.approve(c.send("hi")).ok)
+    let reply = c.send("hi")
+    #expect(reply.code == "not_sent" && Headless.exit(reply) == 1 && c.presses == 0 && reply.text.contains("still holds a text"), "\(reply.text)")
+}
+
 @Test func twoSendButtonsNeedAName() {
     let c = Chat()
     c.t.nodes[c.window]!.children.append(c.t.add("AXButton", "Send"))

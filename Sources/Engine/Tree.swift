@@ -71,6 +71,9 @@ public protocol Tree {
     /// The roles of everything around an element, the nearest first, up to its window. Nil when that cannot be told.
     func around(_ handle: Handle) -> [String]?
 
+    /// The hint that an empty field shows, nil without one.
+    func hint(_ handle: Handle) -> String?
+
     /// The key of a menu item that goes with cmd alone, such as "V". Nil without one.
     func shortcut(_ handle: Handle) -> String?
 

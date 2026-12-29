@@ -11,6 +11,8 @@ final class FakeTree: Tree {
     var nodes: [Int: Node] = [:], next = 0, calls = 0, secureReads = 0, silent = false, timeouts = 0, slowValues = false
     var onCall = {}, labels: [Int: String] = [:]
     func label(for h: Int) -> String { labels[h] ?? "" }
+    var hints: [Int: String] = [:]
+    func hint(_ h: Int) -> String? { hints[h] }
     var shortcuts: [Int: String] = [:]
     func shortcut(_ h: Int) -> String? { shortcuts[h] }
     func around(_ h: Int) -> [String]? {

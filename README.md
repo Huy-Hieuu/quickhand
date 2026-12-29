@@ -7,6 +7,7 @@ It reads and operates apps through the accessibility tree, in the background, wi
 
 Early: it reads, and it can press, set, select, type, send keys, scroll and choose menu items, up to 16 steps per call, in the apps you allow.
 Those actions are tested against stand-ins only, and have not run on a live window yet.
+`./make-certificate.sh` once and then `./install.sh` put the app into `~/Applications`, so that the permission is given one time only.
 `./build.sh` builds `.build/Quickhand.app`, and the `quickhand` binary inside it is both the engine and its command line client.
 The engine needs the Accessibility permission, and a rebuild loses it unless you sign with a certificate of your own, see `docs/signing.md`.
 `quickhand doctor` says what it has and what to switch on, and never opens a prompt.
@@ -48,6 +49,7 @@ What exists today:
 - `bench/fixtures/browser.sh`: a pinned test browser for the same page, with an empty profile.
 - `bench/tasks.py`: scripted tasks that act on those windows, judged from their logs.
 - `bench/compare.py` and `bench/idioms.py`: the same tasks done by every tool in its own best way, counting calls and bytes.
+- `bench/hands.py`: the live check of sending, files, grants and headless, with a person who gives the finger. It counts every change of the front app.
 - `bench/background.py`: whether the work gets done and the person is left alone while they type. It takes the keyboard while it runs.
 - `bench/changes.py`: whether an app reports every change, which decides if a read may ask only for what changed. That is built and off.
 - `bench/images.py`: the time and the bytes of an image of one window, for every tool that can give one.

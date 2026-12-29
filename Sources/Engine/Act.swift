@@ -294,7 +294,7 @@ extension Session {
                 let would = switch step.verb {
                 case .set: "set \(element) to \(value)"
                 case .type: "type \(value) into \(element)"
-                case .attach: "paste \(step.file!.words) into \(element)"
+                case .attach: "paste \(step.file!.words) into \(element)" + (step.foreground ? ", with the app in front," : "")
                 case .key: "send the key \(value) to \(element)"
                 default: "\(step.verb) \(element)"
                 }
@@ -322,7 +322,7 @@ extension Session {
     private func claim(_ step: Step, _ target: Target<T.Handle>, content: String) -> Claim {
         Claim(verb: step.verb.rawValue, app: target.app.bundle, pid: target.app.pid, window: target.window.flatMap { reader.name(window: $0)?.ref } ?? "", title: target.title,
               element: step.verb == .menu ? Claim.digest([String(target.app.pid)] + step.path) : step.ref, role: target.line.kind.rawValue, label: target.line.label,
-              path: step.path, via: step.via?.rawValue ?? "", value: Claim.digest(step.file?.digest ?? step.value.map { [$0] } ?? []), content: content)
+              path: step.path, via: step.via?.rawValue ?? (step.foreground ? Via.foreground.rawValue : ""), value: Claim.digest(step.file?.digest ?? step.value.map { [$0] } ?? []), content: content)
     }
 
     /// A menu item by its path, found in the tree of the menu bar. No menu opens on the screen.
