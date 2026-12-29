@@ -23,6 +23,8 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
     let tree: T, desktop: D, reader: Reader<T>, policy: () throws -> Policy, log: (Record) throws -> Void, meter: Meter
     /// Routes that brought an app to the front once, as pid and route (R28).
     var spoiled = Set<String>()
+    /// Messages that may have been sent, as digests. None of them is sent again without a finger.
+    var unsettled = Set<String>()
     var shown: [String: [T.Handle: [Line]]] = [:]
     /// Always there, and of no use while the policy does not let sensitive steps ask: see `asking`.
     let approvals: Approvals
@@ -56,6 +58,7 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
             let args = try Arguments(args)
             if args.verb == "approve" { return Reply(ok: true, text: try approve(args, client)) }
             if args.verb == "look" { return try look(args, client) }
+            if args.verb == "send" { return try send(args.words, client) }
             return args.verb == "act" ? try act(args.words, client) : args.verb == "wait" ? try wait(args, client) : Reply(ok: true, text: try run(args, client))
         }
         catch let error as Failure { return Reply(ok: false, text: "\(error.code.rawValue) \(error.reason)") }
@@ -105,7 +108,7 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
             let count = all.isEmpty ? "no match" : all.count > lines.count ? "\(lines.count) of \(all.count) matches" : all.count == 1 ? "1 match" : "\(all.count) matches"
             let more = all.isEmpty && reading.rowsHidden + reading.offScreen > 0 ? ["Only what is on screen was searched, act scroll shows more."] : []
             return (lines.map { $0.text() } + ["(\(count) in \(reading.footer))"] + more + (note.map { [$0] } ?? [])).joined(separator: "\n")
-        default: throw Failure(.bad_request, "unknown verb, use apps, see, find, act, wait or look")
+        default: throw Failure(.bad_request, "unknown verb, use apps, see, find, act, send, wait or look")
         }
     }
 
@@ -278,8 +281,8 @@ struct Arguments {
     init(_ args: [String]) throws {
         var rest = args[...]
         verb = rest.popFirst() ?? ""
-        // The steps of `act` are read by position, so nothing in them is taken for an option too early.
-        if verb == "act" { words = Array(rest); return }
+        // The steps of `act` are read by position, so nothing in them is taken for an option too early. So is the text of `send`.
+        if verb == "act" || verb == "send" { words = Array(rest); return }
         while let arg = rest.popFirst() {
             // After "--" everything is a word, so a text to find may start with dashes.
             if arg == "--" { words += rest; break }

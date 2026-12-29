@@ -12,17 +12,17 @@ public enum Delivery: Equatable {
 enum Verdict: String { case ok, no_change, failed, unverified, needs_permission, refused, stale }
 
 /// Ends a step before anything was delivered.
-private struct Stopped: Error { var verdict: Verdict, reason: String }
+struct Stopped: Error { var verdict: Verdict, reason: String }
 
-private enum Route { case press, select, write(Value), insert(String), keys([Key]), scroll, nothing }
+enum Route { case press, select, write(Value), insert(String), keys([Key]), scroll, nothing }
 
-private struct Target<Handle> { var handle: Handle, line: Line, route: Route, window: Handle?, app: App, title: String
+struct Target<Handle> { var handle: Handle, line: Line, route: Route, window: Handle?, app: App, title: String
     /// Why the step is sensitive and what it would do. Set, it may only be delivered with an approval.
     var risk: (what: String, would: String)?
 }
 
 /// What one call has seen and touched so far.
-private struct Course<Handle: Hashable> {
+struct Course<Handle: Hashable> {
     /// The windows of the steps, in order, with the lines the closing diff starts from.
     var windows: [(handle: Handle, title: String, lines: [Line])] = []
     /// The ones that something reached. Only they are read again at the end.
@@ -34,6 +34,7 @@ private struct Course<Handle: Hashable> {
 extension Session {
     /// Up to 16 steps in order. It stops at the first that does not end in `ok`, and always says what the ones before it did (R22, R25).
     func act(_ words: [String], _ client: String) throws -> Reply {
+        if words.first == "send" { return try send(Array(words.dropFirst()), client) }
         let steps = try Step.parse(words)
         var course = Course<T.Handle>(), out: [String] = [], good = true
         for (i, step) in steps.enumerated() {
@@ -68,7 +69,9 @@ extension Session {
     }
 
     /// Gate, one delivery, settle, verdict (R23 to R26, R31 to R34).
-    private func perform(_ step: Step, _ client: String, _ course: inout Course<T.Handle>) throws -> (Verdict, String) {
+    /// `pass` takes the place of the approval for a caller that has one for the whole of what it does. It gets why the step is sensitive and its target, and throws to stop it.
+    /// Whatever this throws, it throws before anything was delivered.
+    func perform(_ step: Step, _ client: String, _ course: inout Course<T.Handle>, pass: ((String?, T.Handle) throws -> Void)? = nil) throws -> (Verdict, String) {
         try permitted()
         var record = Record(time: 0, client: client, step: step.verb.rawValue, ref: step.ref, app: "", window: "", role: "", label: "", decision: "")
         func log(_ decision: String) throws {
@@ -80,7 +83,8 @@ extension Session {
             var approved: Claim?
             /// The only way to a target. A sensitive one passes with an approval for exactly this step, which is used up here, and has to stay the same after that.
             func gated() throws -> Target<T.Handle> {
-                let target = try check(step, &record)
+                let target = try check(step, &record, asks: pass == nil)
+                if let pass { try pass(target.risk?.what, target.handle); return target }
                 guard let risk = target.risk else { return target }
                 guard let approvals = try asking() else { throw off(risk.what, risk.would) }
                 if let approved {
@@ -225,7 +229,7 @@ extension Session {
     // MARK: Before
 
     /// The element a step names, if it is still the same one, the step passes the gate and a rung can do it.
-    private func check(_ step: Step, _ record: inout Record) throws -> Target<T.Handle> {
+    private func check(_ step: Step, _ record: inout Record, asks: Bool) throws -> Target<T.Handle> {
         if step.verb == .menu { return try item(step, &record) }
         guard let window = reader.window(of: step.ref) else { throw Failure(.not_found, "no such ref, refs come from see and find") }
         let app = try inScope(window, toOperate: true), title = reader.name(window: window)?.label ?? ""
@@ -251,7 +255,7 @@ extension Session {
                 default: "\(step.verb) \(element)"
                 }
                 risk = (what, "\(would) in \(quote(title)) (\(quote(app.name)))")
-                try approvable(risk!, [step.value ?? "", line.label, title, app.name])
+                if asks { try approvable(risk!, [step.value ?? "", line.label, title, app.name]) }
             }
             if !facts.enabled && step.verb != .scroll { throw Stopped(verdict: .refused, reason: "it is disabled") }
             return Target(handle: handle, line: line, route: try route(step, line), window: window, app: app, title: title, risk: risk)
@@ -259,7 +263,7 @@ extension Session {
     }
 
     /// The refusal of a sensitive step, with what would have happened (R34).
-    private func off(_ what: String, _ would: String) -> Stopped {
+    func off(_ what: String, _ would: String) -> Stopped {
         Stopped(verdict: .refused, reason: "class=\(what)\nwould \(would), and sensitive actions are off. A person has to do this step.")
     }
 

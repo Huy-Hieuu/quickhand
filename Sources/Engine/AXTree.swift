@@ -94,6 +94,18 @@ public final class AXTree: Tree {
         return attribute(label, kAXValueAttribute) as? String ?? ""
     }
 
+    public func around(_ handle: AXUIElement) -> [String]? {
+        var roles: [String] = [], at = handle
+        for _ in 0..<100 {
+            guard let parent = attribute(at, kAXParentAttribute), CFGetTypeID(parent) == AXUIElementGetTypeID() else { return nil }
+            at = parent as! AXUIElement
+            guard let role = attribute(at, kAXRoleAttribute) as? String else { return nil }
+            roles.append(role)
+            if role == kAXWindowRole || role == kAXSheetRole { return roles }
+        }
+        return nil
+    }
+
     public func children(_ handle: AXUIElement, role: String) -> (shown: [AXUIElement], total: Int) {
         let (visible, all): (String?, String) = switch role {
         case "AXTable", "AXOutline": (kAXVisibleRowsAttribute, kAXRowsAttribute)

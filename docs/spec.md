@@ -52,6 +52,7 @@ Both exist because an MCP client wants typed tools and a shell wants a command, 
 | `find` | The few best matching elements for a text and optional role | reads |
 | `act` | One or more steps, each with an optional expectation | acts |
 | `look` | An image of one window or of one element's part of it, when the text is not enough | reads |
+| `send` | One message: text into the field, Send, and the proof (R48 to R52) | acts |
 | `wait` | Block until an expectation holds or a time limit passes, 10 s at most, then what changed. Other clients wait meanwhile | reads |
 | `doctor` | Permission and health report, never prompts | local |
 | `approve ID` | Asks for the human presence check of R35 for one waiting step. Refused while sensitive actions are off | local |
@@ -138,6 +139,29 @@ Only a menu path ends at `then`, `expect` or a word with two dashes.
 | `<ref> gone` | The element no longer exists or is no longer shown in the window. Apps keep some elements after they left it |
 | `exists [role] "text"` | An element with that label exists in the window |
 | `window "title"` | A window or sheet whose title contains the text exists |
+
+#### Sending a message
+
+`send <field> "text" to <recipient> [--button <ref>] [--via event] [--limit <ms>]` is one message from the empty field to the proof.
+Over MCP it is an `act` call with this one step.
+
+- **R48.** The first word of the answer is `sent`, `not_sent` or `unknown`.
+  `not_sent` is only said when Send was not pressed, or the app turned the press down.
+  `sent` needs two signs after the press: the text left the field, and one more element of the window than before shows it.
+  It proves what this Mac shows, not that a server or the other person has the message.
+  Everything else is `unknown`. The engine never sends that text to that recipient again by itself: the next approval says "AGAIN" on the sheet.
+- **R49.** The recipient is an element that shows who gets the message, and it is checked again right before each delivery.
+  It is refused inside a list, a table or a scroll area, because a row says who exists and not whose conversation is open.
+  It is also refused when it does not stand over or under the field, or when it is a window whose title is only the name of the app.
+- **R50.** The field has to be empty, so nothing a person has begun is sent.
+  When nothing was sent the engine takes its text out of the field again, and says when it could not.
+  After `unknown` it touches nothing.
+- **R51.** The button has to be called Send, or Send message, or a label that the person listed as `send LABEL` in `policy.txt`, and nothing about it may match another word of R33.
+  Several such buttons are refused until one is named.
+- **R52.** The approval of a `send` is bound to client, app, window, field, recipient and text, and not to everything the window shows as in R36.
+  In a chat other messages come in all the time, and they do not change what is sent or to whom.
+
+#### All steps
 
 - **R22.** One `act` call carries up to 16 steps, runs them in order, and stops at the first step that does not end in `ok`.
   All steps are read before the first is delivered, and a step that cannot be read stops the whole call.
@@ -226,7 +250,7 @@ Neither is evidence of a person.
 
 - **R31.** A session has a scope: the list of apps it may read and act in.
   A request outside it returns `out_of_scope` and touches nothing.
-  The scope is `policy.txt` in the engine's directory, written by the person: `allow BUNDLE_ID`, `deny BUNDLE_ID`, `verb WORD` for R33, and `sensitive touchid` for R34.
+  The scope is `policy.txt` in the engine's directory, written by the person: `allow BUNDLE_ID`, `deny BUNDLE_ID`, `verb WORD` for R33, `send LABEL` for R51, and `sensitive touchid` for R34.
   Without an `allow` line every app that is not denied can be read and none can be operated.
   With one, only the listed apps can be read or operated.
   A line that is not understood closes everything.
