@@ -93,6 +93,29 @@ private final class Album {
     #expect(a.c.session.answer(["act", "attach", "e1", a.path, "--foreground"], client: "s", headless: true).text.contains("nothing comes to the front in a headless call"))
 }
 
+@Test func leaveForTheBackgroundIsNoneForTheFront() throws {
+    let a = try Album()
+    #expect(a.c.approve(a.attach()).ok)
+    let front = a.attach("--foreground")
+    #expect(front.text.contains("is void") && front.text.contains(", with the app in front, in \"Chatter\"") && a.board.held.isEmpty && a.c.desktop.back.isEmpty, "\(front.text)")
+    #expect(a.c.send("x", to: nil, "--file", a.path, "--foreground").text.contains("in \"Chatter\", which comes to the front for it"))
+}
+
+/// Send was not pressed, so a script must not hear that it may have been.
+@Test func aFileThatStaysBehindNeedsAPerson() throws {
+    for (preview, why) in [(true, "the button"), (false, "the paste")] {
+        let a = try Album()
+        a.preview = preview
+        a.c.t.nodes[a.c.button]!.facts.title = preview ? "Go" : "Send"
+        a.board.note = "What was in the clipboard could not be put back."
+        #expect(a.c.ask("grant", "to", "Ada", "--app", "Chatter", "--minutes", "9", "--count", "2", "--files").ok)
+        let reply = a.c.session.answer(["send", "--app", "Chatter", "x", "to", "Ada", "--file", a.path, "--limit", "1"], client: "s", headless: true)
+        #expect(reply.code == "not_sent" && Headless.exit(reply) == 4 && a.c.presses == 0, "\(why): \(reply.text)")
+        #expect(reply.text.contains("The file may still be attached") && reply.text.contains("could not be put back"))
+        #expect(a.c.ask("grants").text.contains("2 of 2 left"))
+    }
+}
+
 @Test func whatStopsAPaste() throws {
     for (name, change, says) in [
         ("prompt", { $0.board.closed = "macOS would ask" }, "macOS would ask"), ("no item", { $0.c.t.shortcuts = [:] }, "no menu item for cmd+V"),

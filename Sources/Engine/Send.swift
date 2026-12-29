@@ -70,7 +70,8 @@ extension Session {
             case let failure as Failure: (failure.code.rawValue, "\(failure.code) \(failure.reason)")
             default: ("refused", "\(error)")
             }
-            return end(.not_sent, text + leftover(box, it.text) + (pasted ? "\nThe file may still be attached there, a person has to look." : ""), why)
+            // Another try would attach the file twice.
+            return end(.not_sent, text + leftover(box, it.text) + (pasted ? "\nThe file may still be attached there, a person has to look." : "") + notes, pasted ? "attached" : why)
         }
 
         let to: Recipient
@@ -81,7 +82,7 @@ extension Session {
             record.label = String(to.label.prefix(Line.limit))
             guard try empty(it.field) else { throw Stopped(verdict: .refused, reason: "the field holds a text already, and what somebody has begun is not sent") }
             let claim = Claim(verb: "send", app: app.bundle, pid: app.pid, window: reader.name(window: window)?.ref ?? "", title: "", element: it.field, role: "", label: "",
-                              path: [it.to, to.kind, to.label, to.identifier] + to.around, via: it.via?.rawValue ?? "", value: Claim.digest([it.text] + (file?.digest ?? [])), content: "")
+                              path: [it.to, to.kind, to.label, to.identifier] + to.around, via: (it.via?.rawValue ?? "") + (it.foreground ? " foreground" : ""), value: Claim.digest([it.text] + (file?.digest ?? [])), content: "")
             grant = try allowed(claim, it, file, to, app, client)
         } catch let stop as Stopped {
             try log(stop.verdict == .refused ? "refused" : stop.verdict.rawValue)
@@ -91,7 +92,9 @@ extension Session {
 
         // From here on the app is touched. Whatever goes wrong before the press means that nothing was sent.
         // `box` is the field the text goes to: a preview of a file may bring one of its own.
-        var course = Course<T.Handle>(), button = "", typed = false, box = it.field, pasted = false
+        var course = Course<T.Handle>(), button = "", typed = false, box = it.field, pasted = false, notes = ""
+        /// What a step said besides its verdict: that an app came to the front, or that the clipboard is not back.
+        func keep(_ text: String) { notes += text.split(separator: "\n").dropFirst().filter { !$0.hasPrefix("+ ") && !notes.contains($0) }.map { "\n" + $0 }.joined() }
         /// Asked right before each delivery, the last time right before the press.
         func still(_ what: String?, _ handle: T.Handle) throws {
             if what == "file", file == nil || pasted { throw Stopped(verdict: .refused, reason: "there is no file to attach") }
@@ -108,11 +111,13 @@ extension Session {
                 (attach.file, attach.foreground, attach.limit) = (file, it.foreground, 3000)
                 let (verdict, text) = try perform(attach, client, &course, pass: still)
                 pasted = true
+                keep(text)
                 guard verdict == .ok else { throw Stopped(verdict: verdict, reason: "the file did not arrive: \(text)") }
                 box = try captionField(it.field, window, known: known)
             }
             let write = it.via == nil ? ["set", box, it.text] : ["type", box, it.text, "--via", "event"]
             let (verdict, text) = try perform(try Step.parse(write)[0], client, &course, pass: still)
+            keep(text)
             guard verdict == .ok, holds(box, it.text) else { throw Stopped(verdict: verdict, reason: "the text did not arrive in the field: \(text)") }
             typed = true
             button = try sendButton(it, window)
@@ -127,25 +132,25 @@ extension Session {
                 guard let now = grants.take(grant, for: to) else { throw Stopped(verdict: .refused, reason: "the grant ended before Send was pressed") }
                 try log("grant=\(grant) left=\(now.left)")
             }
-            _ = try perform(try Step.parse(["press", button])[0], client, &course, pass: still)
+            keep(try perform(try Step.parse(["press", button])[0], client, &course, pass: still).1)
         } catch { return not(error) }       // only thrown before the delivery
         while true {
             // Both signs are needed: the text left the field, and the conversation shows it once more than before.
             if let now = try? read(window), now.stopped == nil, !now.lines.contains(where: { $0.kind == .field && $0.value == .text(it.text) }), Self.count(it.text, in: now) > before {
                 unsettled.remove(Self.key(app, to, it.text))
-                return end(.sent, "the conversation with \(quote(to.label)) shows it")
+                return end(.sent, "the conversation with \(quote(to.label)) shows it" + notes)
             }
             if DispatchTime.now().uptimeNanoseconds >= start + UInt64(it.limit) * 1_000_000 { break }
             usleep(100_000)
         }
         unsettled.insert(Self.key(app, to, it.text))
-        return end(.unknown, "Send was pressed once, and the conversation with \(quote(to.label)) does not show the text. It may have been sent.\nDo not send it again. A person has to look.")
+        return end(.unknown, "Send was pressed once, and the conversation with \(quote(to.label)) does not show the text. It may have been sent.\nDo not send it again. A person has to look." + notes)
     }
 
     /// Lets a send through, or says what is missing. Gives the grant when it is one that lets it through.
     private func allowed(_ claim: Claim, _ it: Sending, _ file: Staged?, _ to: Recipient, _ app: App, _ client: String) throws -> String? {
         let again = unsettled.contains(Self.key(app, to, it.text))
-        let would = "send \(quote(it.text)) \(file.map { "with \($0.words) " } ?? "")to \(quote(to.label)) in \(quote(app.name))" + (again ? ", AGAIN: it is not known whether the last try arrived" : "")
+        let would = "send \(quote(it.text)) \(file.map { "with \($0.words) " } ?? "")to \(quote(to.label)) in \(quote(app.name))" + (it.foreground ? ", which comes to the front for it" : "") + (again ? ", AGAIN: it is not known whether the last try arrived" : "")
         guard let approvals = try asking() else { throw off("send", would) }
         let answer = approvals.use(claim, client)
         if answer.good { return nil }

@@ -14,7 +14,7 @@ The answer is one line of JSON on stdout, stderr stays empty, and the exit code 
 | 1 | not done | read `text`, trying again is safe |
 | 2 | not understood | fix the call |
 | 3 | **it may have happened** | do not repeat it, a person has to look |
-| 4 | a person has to do something first: a grant, a permission, a line in `policy.txt` | tell them |
+| 4 | a person has to do something first: a grant, a permission, a line in `policy.txt`, or take out a file that was attached and not sent | tell them |
 | 5 | the screen is locked | try again later |
 | 6 | no engine, and none could be started | look at `text` |
 

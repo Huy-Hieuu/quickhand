@@ -8,10 +8,12 @@ public enum Headless {
     /// 0 done, 1 not done, 2 not understood, 3 it may have happened, 4 a person has to do something first, 5 the screen is locked, 6 no engine.
     public static func exit(_ reply: Reply) -> Int32 {
         if reply.ok { return 0 }
+        // Send was not pressed, and that is certain, whatever became of the steps before it.
+        if reply.code == Outcome.not_sent.rawValue, ["unverified", "failed", "no_change"].contains(reply.why) { return 1 }
         return switch reply.why ?? reply.code ?? "" {
         case "bad_request": 2
         case "unknown", "unverified", "failed", "no_change": 3
-        case "needs_permission", "no_permission", "out_of_scope": 4
+        case "needs_permission", "no_permission", "out_of_scope", "attached": 4
         case "screen_locked": 5
         case "no_engine": 6
         default: 1
