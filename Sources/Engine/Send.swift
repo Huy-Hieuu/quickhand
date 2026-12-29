@@ -5,6 +5,7 @@ struct Sending {
     var field: String, text: String, to: String, button: String?, via: Via?, limit = 5000
     /// Set, `to` is a name and the field is looked for.
     var app: String?, window: String?
+    var file: String?, foreground = false
 
     static let usage = "send FIELD TEXT to RECIPIENT, or send --app NAME TEXT to RECIPIENT with the name as it stands above the conversation. In the first form all but the text are refs. RECIPIENT is the element that shows who gets it, such as the name above the conversation"
 
@@ -16,9 +17,11 @@ struct Sending {
         if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { throw Failure(.bad_request, "there is no text to send") }
         var rest = words[4...]
         while let word = rest.popFirst() {
+            if word == "--foreground" { foreground = true; continue }
             guard let value = rest.popFirst() else { throw Failure(.bad_request, "\(quote(word)) needs a value, or is not understood: " + Self.usage) }
             switch word {
             case "--button": button = value
+            case "--file": file = value
             case "--window" where app != nil: window = value
             case "--via" where value == "event": via = .event
             case "--limit":
@@ -27,6 +30,7 @@ struct Sending {
             default: throw Failure(.bad_request, "\(quote(word)) is not understood: " + Self.usage)
             }
         }
+        if foreground, file == nil { throw Failure(.bad_request, "--foreground is for --file only") }
     }
 }
 
@@ -46,6 +50,7 @@ extension Session {
     private func deliver(_ it: Sending, _ client: String) throws -> Reply {
         try permitted()
         var it = it
+        let file = try it.file.map { try Staged($0) }
         if let app = it.app { (it.field, it.to) = try conversation(app: app, window: it.window, with: it.to) }
         guard let window = reader.window(of: it.field) else { throw Failure(.not_found, "no such ref, refs come from see and find") }
         let app = try inScope(window, toOperate: true)
@@ -65,7 +70,7 @@ extension Session {
             case let failure as Failure: (failure.code.rawValue, "\(failure.code) \(failure.reason)")
             default: ("refused", "\(error)")
             }
-            return end(.not_sent, text + leftover(it), why)
+            return end(.not_sent, text + leftover(box, it.text) + (pasted ? "\nThe file may still be attached there, a person has to look." : ""), why)
         }
 
         let to: Recipient
@@ -76,8 +81,8 @@ extension Session {
             record.label = String(to.label.prefix(Line.limit))
             guard try empty(it.field) else { throw Stopped(verdict: .refused, reason: "the field holds a text already, and what somebody has begun is not sent") }
             let claim = Claim(verb: "send", app: app.bundle, pid: app.pid, window: reader.name(window: window)?.ref ?? "", title: "", element: it.field, role: "", label: "",
-                              path: [it.to, to.kind, to.label, to.identifier] + to.around, via: it.via?.rawValue ?? "", value: Claim.digest([it.text]), content: "")
-            grant = try allowed(claim, it, to, app, client)
+                              path: [it.to, to.kind, to.label, to.identifier] + to.around, via: it.via?.rawValue ?? "", value: Claim.digest([it.text] + (file?.digest ?? [])), content: "")
+            grant = try allowed(claim, it, file, to, app, client)
         } catch let stop as Stopped {
             try log(stop.verdict == .refused ? "refused" : stop.verdict.rawValue)
             // Nothing has reached the app, so this is certain.
@@ -85,19 +90,30 @@ extension Session {
         }
 
         // From here on the app is touched. Whatever goes wrong before the press means that nothing was sent.
-        var course = Course<T.Handle>(), button = "", typed = false
+        // `box` is the field the text goes to: a preview of a file may bring one of its own.
+        var course = Course<T.Handle>(), button = "", typed = false, box = it.field, pasted = false
         /// Asked right before each delivery, the last time right before the press.
         func still(_ what: String?, _ handle: T.Handle) throws {
-            guard try recipient(it.field, it.to, window, app) == to else { throw Stopped(verdict: .stale, reason: "the recipient changed") }
+            if what == "file", file == nil || pasted { throw Stopped(verdict: .refused, reason: "there is no file to attach") }
+            guard try recipient(box, it.to, window, app) == to else { throw Stopped(verdict: .stale, reason: "the recipient changed") }
             if !typed { return }
-            guard holds(it.field, it.text) else { throw Stopped(verdict: .stale, reason: "the field does not hold the text any more") }
+            guard holds(box, it.text) else { throw Stopped(verdict: .stale, reason: "the field does not hold the text any more") }
             guard case .found(let known, let line, let facts) = reader.resolve(button), known == handle, try policy().sends(line, facts) else { throw Stopped(verdict: .stale, reason: "the Send button changed") }
         }
         let before: Int
         do {
-            let write = it.via == nil ? ["set", it.field, it.text] : ["type", it.field, it.text, "--via", "event"]
+            if let file {
+                let known = Set(try read(window).lines.map(\.ref))
+                var attach = try Step.parse(["attach", it.field, file.path])[0]
+                (attach.file, attach.foreground, attach.limit) = (file, it.foreground, 3000)
+                let (verdict, text) = try perform(attach, client, &course, pass: still)
+                pasted = true
+                guard verdict == .ok else { throw Stopped(verdict: verdict, reason: "the file did not arrive: \(text)") }
+                box = try captionField(it.field, window, known: known)
+            }
+            let write = it.via == nil ? ["set", box, it.text] : ["type", box, it.text, "--via", "event"]
             let (verdict, text) = try perform(try Step.parse(write)[0], client, &course, pass: still)
-            guard verdict == .ok, holds(it.field, it.text) else { throw Stopped(verdict: verdict, reason: "the text did not arrive in the field: \(text)") }
+            guard verdict == .ok, holds(box, it.text) else { throw Stopped(verdict: verdict, reason: "the text did not arrive in the field: \(text)") }
             typed = true
             button = try sendButton(it, window)
             let reading = try read(window)
@@ -127,16 +143,16 @@ extension Session {
     }
 
     /// Lets a send through, or says what is missing. Gives the grant when it is one that lets it through.
-    private func allowed(_ claim: Claim, _ it: Sending, _ to: Recipient, _ app: App, _ client: String) throws -> String? {
+    private func allowed(_ claim: Claim, _ it: Sending, _ file: Staged?, _ to: Recipient, _ app: App, _ client: String) throws -> String? {
         let again = unsettled.contains(Self.key(app, to, it.text))
-        let would = "send \(quote(it.text)) to \(quote(to.label)) in \(quote(app.name))" + (again ? ", AGAIN: it is not known whether the last try arrived" : "")
+        let would = "send \(quote(it.text)) \(file.map { "with \($0.words) " } ?? "")to \(quote(to.label)) in \(quote(app.name))" + (again ? ", AGAIN: it is not known whether the last try arrived" : "")
         guard let approvals = try asking() else { throw off("send", would) }
         let answer = approvals.use(claim, client)
         if answer.good { return nil }
         // What may have been sent already is not repeated on a grant: that takes a person who has looked.
-        if !again, let grant = grants.fitting(to) { return grant.terms.id }
-        if headless { throw Stopped(verdict: .refused, reason: "class=send\nwould \(would), and " + (again ? "that takes a person who has looked" : "there is no grant for this recipient. A person gives one with: quickhand grant")) }
-        if [it.text, to.label, app.name].contains(where: { $0.unicodeScalars.count > Line.limit }) {
+        if !again, let grant = grants.fitting(to, file: file != nil) { return grant.terms.id }
+        if headless { throw Stopped(verdict: .refused, reason: "class=send\nwould \(would), and " + (again ? "that takes a person who has looked" : "there is no grant for this recipient\(file == nil ? "" : " that covers files"). A person gives one with: quickhand grant")) }
+        if [it.text, to.label, app.name, file?.path ?? ""].contains(where: { $0.unicodeScalars.count > Line.limit }) {
             throw Stopped(verdict: .refused, reason: "class=send\nwould \(would), and that is too long for a person to see it whole before approving")
         }
         let id = approvals.ask(claim, would, client)
@@ -205,10 +221,10 @@ extension Session {
     }
 
     /// Takes the text out again when it was not sent, and says what is in the field.
-    private func leftover(_ it: Sending) -> String {
-        guard case .found(let handle, let line, _) = reader.resolve(it.field), case .text(let now)? = line.value else { return "\nWhat the field holds now cannot be read." }
+    private func leftover(_ field: String, _ text: String) -> String {
+        guard case .found(let handle, let line, _) = reader.resolve(field), case .text(let now)? = line.value else { return "\nWhat the field holds now cannot be read." }
         if now.isEmpty { return "\nThe field is empty." }
-        if now == it.text, !desktop.locked, tree.write(handle, .text("")) == .done, (try? empty(it.field)) == true { return "\nThe text was taken out of the field again." }
+        if now == text, !desktop.locked, tree.write(handle, .text("")) == .done, (try? empty(field)) == true { return "\nThe text was taken out of the field again." }
         return "\nThe field still holds a text, a person or a set step has to empty it."
     }
 

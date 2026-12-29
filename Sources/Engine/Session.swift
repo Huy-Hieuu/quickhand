@@ -40,6 +40,8 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
     public var camera: (any Camera)?
     /// The request that is answered now came from a script, so nobody is asked for anything.
     var headless = false
+    /// Without one no file can be attached.
+    public var clipboard: (any Clipboard)?
     private var lastApps: [String: (App, UInt64)] = [:]
 
     /// The policy is asked for on every request, so a change to it counts at once. Without one nothing can be operated.
@@ -293,7 +295,7 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
 struct Arguments {
     var verb = "", words: [String] = []
     private var options: [String: String] = [:]
-    private static let flags: Set = ["all", "full"]
+    private static let flags: Set = ["all", "full", "files"]
 
     /// `byPosition` false: the options of a `send` are read as options.
     init(_ args: [String], byPosition: Bool = true) throws {

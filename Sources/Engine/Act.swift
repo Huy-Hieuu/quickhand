@@ -17,7 +17,7 @@ struct Stopped: Error { var verdict: Verdict, reason: String
     var code: String { verdict == .refused && reason.hasPrefix("class=") ? Verdict.needs_permission.rawValue : verdict.rawValue }
 }
 
-enum Route { case press, select, write(Value), insert(String), keys([Key]), scroll, nothing }
+enum Route { case press, select, write(Value), insert(String), keys([Key]), scroll, paste, nothing }
 
 struct Target<Handle> { var handle: Handle, line: Line, route: Route, window: Handle?, app: App, title: String
     /// Why the step is sensitive and what it would do. Set, it may only be delivered with an approval.
@@ -80,6 +80,9 @@ extension Session {
     /// Whatever this throws, it throws before anything was delivered.
     func perform(_ step: Step, _ client: String, _ course: inout Course<T.Handle>, pass: ((String?, T.Handle) throws -> Void)? = nil) throws -> (Verdict, String) {
         try permitted()
+        var step = step
+        if step.verb == .attach, step.file == nil { step.file = try Staged(step.value!) }
+        if step.foreground, headless { throw Failure(.bad_request, "nothing comes to the front in a headless call") }
         var record = Record(time: 0, client: client, step: step.verb.rawValue, ref: step.ref, app: "", window: "", role: "", label: "", decision: "")
         func log(_ decision: String) throws {
             record.time = Date().timeIntervalSince1970
@@ -115,7 +118,7 @@ extension Session {
                 _ = try inScope(window)
             }
             let app = target.app
-            var via = if case .keys = target.route { Via.event } else { Via.ax }
+            var via = if case .keys = target.route { Via.event } else { step.foreground ? Via.foreground : .ax }
             func unspoiled() throws {
                 if spoiled.contains("\(app.pid) \(via)") { throw Stopped(verdict: .refused, reason: "via=\(via) brought this app to the front before and is not used for it again") }
             }
@@ -135,16 +138,29 @@ extension Session {
             /// Whether the step put the app in front of the person, and what was done about it (R28).
             // shortcut: a person who goes to this app during the step looks the same and is sent back once
             func disruption() -> String? {
-                if front.is || !desktop.isFront(app) && (desktop.top() != app.pid || front.top == app.pid) { return nil }
+                if raised || front.is || !desktop.isFront(app) && (desktop.top() != app.pid || front.top == app.pid) { return nil }
                 spoiled.insert("\(app.pid) \(via)")
                 let back = front.top.map { $0 != app.pid && desktop.bringBack($0) } ?? false
                 return "disrupted: the app came to the front, " + (back ? "and the one before it was put back" : "and the one before it could not be put back")
             }
+            /// Brings the app to the front because the caller asked for it, and back again however the step ends (R27).
+            var raised = false
+            func back() -> String {
+                raised = false
+                return "disrupted: the app was in front for this step, as asked, and the one before it " + (front.top.map(desktop.bringBack) == true ? "was put back" : "could not be put back")
+            }
+            defer { if raised { _ = back() } }
+            if via == .foreground, !front.is {
+                raised = true
+                _ = desktop.bringBack(app.pid)
+                for _ in 0..<20 where !desktop.isFront(app) { usleep(50_000) }
+                guard desktop.isFront(app) else { throw Stopped(verdict: .refused, reason: "the app did not come to the front, nothing was delivered") }
+            }
             /// Keys go to whatever has the focus, so the target has to have it (R29).
             func aim() throws {
-                func no(_ reason: String) -> Stopped { Stopped(verdict: .refused, reason: reason + ", nothing was typed") }
-                guard tree.canPost else { throw Failure(.no_permission, "the engine may not post events: System Settings, Privacy & Security, Accessibility") }
-                guard let window = target.window, desktop.isMain(window, of: app) else { throw no("keys only reach the main window of an app, and this is another one") }
+                func no(_ reason: String) -> Stopped { Stopped(verdict: .refused, reason: reason + (step.verb == .attach ? ", nothing was pasted" : ", nothing was typed")) }
+                guard via != .event || tree.canPost else { throw Failure(.no_permission, "the engine may not post events: System Settings, Privacy & Security, Accessibility") }
+                guard let window = target.window, desktop.isMain(window, of: app) else { throw no((step.verb == .attach ? "a paste" : "keys") + " only reach\(step.verb == .attach ? "es" : "") the main window of an app, and this is another one") }
                 if target.line.kind == .window || target.line.flags.contains("focused") { return }
                 try open { try read(window) }
                 course.fresh = [:]
@@ -156,15 +172,23 @@ extension Session {
                 guard target.line.flags.contains("focused") else { throw no("it did not take the focus") }
                 if step.verb == .type, !tree.cursorToEnd(target.handle) { throw no("the cursor cannot be put behind its text") }
             }
-            if via == .event { try aim() }
+            if via == .event || step.verb == .attach { try aim() }
+            var paste: T.Handle?, holding = false
+            defer { if holding { _ = clipboard?.putBack() } }
+            if step.verb == .attach {
+                guard let clipboard else { throw Stopped(verdict: .refused, reason: "there is no clipboard here") }
+                if let closed = clipboard.closed { throw Failure(.no_permission, closed) }
+                paste = pasteItem(of: app)
+                if paste == nil { throw Stopped(verdict: .refused, reason: "the app has no menu item for cmd+V, nothing was pasted") }
+            }
 
-            let looks = [.press, .key, .scroll, .menu].contains(step.verb) || step.expect?.needsRead == true
+            let looks = [.press, .key, .scroll, .menu, .attach].contains(step.verb) || step.expect?.needsRead == true
             var before: Reading?
             if let window = target.window, looks || shown[client]?[window] == nil && !course.windows.contains(where: { $0.handle == window }) {
                 before = try course.fresh[window] ?? read(window)
                 // What is delivered is what was checked last, right before.
                 target = try gated()
-                if via == .event, target.line.kind != .window, !target.line.flags.contains("focused") { throw Stopped(verdict: .refused, reason: "it lost the focus, nothing was typed") }
+                if via == .event || step.verb == .attach, target.line.kind != .window, !target.line.flags.contains("focused") { throw Stopped(verdict: .refused, reason: "it lost the focus, nothing was typed or pasted") }
             }
             try open { before! }
             let windows = Set(desktop.windows(of: app) ?? [])
@@ -173,7 +197,7 @@ extension Session {
 
             func deliver() -> Delivery {
                 course.fresh = [:]
-                return tree.settled(target.handle, late: via == .event, limit: step.limit) {
+                return tree.settled(target.handle, late: via == .event || step.verb == .attach, limit: step.limit) {
                     switch target.route {
                     case .press: tree.press(target.handle)
                     case .select: tree.select(target.handle)
@@ -181,6 +205,8 @@ extension Session {
                     case .insert(let text): tree.insert(target.handle, text)
                     case .keys(let keys): tree.post(keys, target.handle)
                     case .scroll: tree.scroll(target.handle, step.direction, step.pages)
+                    case .paste:
+                        if clipboard!.hold(step.file!.copy) { { holding = true; return tree.press(paste!) }() } else { .refused("the clipboard does not take the file") }
                     case .nothing: .done
                     }
                 }
@@ -213,6 +239,13 @@ extension Session {
                 after = look()
                 held = .some(holds(step.expect!, app, after))
             }
+            // A paste has no sign of its own but that the window changes, and an app may take its time to read the file.
+            while step.verb == .attach, step.expect == nil, let was = before, let now = after, calm(was, step.verb) == calm(now, step.verb), DispatchTime.now().uptimeNanoseconds < start + UInt64(step.limit) * 1_000_000 {
+                usleep(50_000)
+                after = look()
+            }
+            var clip: String?
+            if holding { holding = false; clip = clipboard?.putBack() }
             // The element was asked after the window was read, so the diff has to be newer than that.
             if step.expect?.needsRead == false { course.fresh = [:] }
             let opened = (desktop.windows(of: app) ?? []).filter { !windows.contains($0) }
@@ -224,8 +257,10 @@ extension Session {
                 else if !heldBefore { (verdict, reason) = (.ok, "") }
                 else if verdict != .ok && reason.isEmpty { reason = "\(expect.words) was true before already" }
             }
+            if step.verb == .attach, verdict == .no_change, !step.foreground { reason = "the app may take a paste only in front. --foreground does that, and the person will see it" }
             try? log(verdict.rawValue)
-            let lines = ["\(verdict) via=\(via)" + (reason.isEmpty ? "" : " " + reason)] + (disrupted.map { [$0] } ?? [])
+            let returned = raised ? [back()] : []
+            let lines = ["\(verdict) via=\(via)" + (reason.isEmpty ? "" : " " + reason)] + (disrupted.map { [$0] } ?? []) + returned + (clip.map { [$0] } ?? [])
                 + opened.compactMap { reader.name(window: $0).map { "+ " + $0.text() } }
             return (verdict, lines.joined(separator: "\n"))
         } catch let stop as Stopped {
@@ -259,6 +294,7 @@ extension Session {
                 let would = switch step.verb {
                 case .set: "set \(element) to \(value)"
                 case .type: "type \(value) into \(element)"
+                case .attach: "paste \(step.file!.words) into \(element)"
                 case .key: "send the key \(value) to \(element)"
                 default: "\(step.verb) \(element)"
                 }
@@ -286,7 +322,7 @@ extension Session {
     private func claim(_ step: Step, _ target: Target<T.Handle>, content: String) -> Claim {
         Claim(verb: step.verb.rawValue, app: target.app.bundle, pid: target.app.pid, window: target.window.flatMap { reader.name(window: $0)?.ref } ?? "", title: target.title,
               element: step.verb == .menu ? Claim.digest([String(target.app.pid)] + step.path) : step.ref, role: target.line.kind.rawValue, label: target.line.label,
-              path: step.path, via: step.via?.rawValue ?? "", value: Claim.digest(step.value.map { [$0] } ?? []), content: content)
+              path: step.path, via: step.via?.rawValue ?? "", value: Claim.digest(step.file?.digest ?? step.value.map { [$0] } ?? []), content: content)
     }
 
     /// A menu item by its path, found in the tree of the menu bar. No menu opens on the screen.
@@ -347,6 +383,8 @@ extension Session {
             if step.value!.isEmpty || step.value!.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) { throw no("only a text without control characters can be typed") }
             return step.via == .event ? .keys(Self.keys(step.value!)) : .insert(step.value!)
         case (.type, _): throw no("only a field takes a text")
+        case (.attach, .field): return .paste
+        case (.attach, _): throw no("only a field takes a file")
         case (.press, _), (.menu, _): return .press
         case (.select, .row): return line.flags.contains("selected") ? .nothing : .select
         case (.select, .radio): return line.value == .number(1) ? .nothing : .press
@@ -392,7 +430,7 @@ extension Session {
         case .select where was.kind == .row || was.kind == .radio:
             guard let now = now() else { return (.unverified, "it is gone") }
             return now.flags.contains("selected") || now.value == .number(1) ? (.ok, "") : (.no_change, "")
-        case .select, .press, .key, .scroll, .menu:
+        case .select, .press, .key, .scroll, .menu, .attach:
             if opened { return (.ok, "") }
             guard let after, let before else {
                 guard let window = target.window else { return (.unverified, "the app has no window to look at") }

@@ -65,6 +65,8 @@ public struct Policy {
     /// Why a step is sensitive (R33), or nil. A label can only ever make a step sensitive, never allowed.
     func sensitive(_ step: Step, _ line: Line, _ facts: Facts) -> String? {
         if facts.subrole == "AXSecureTextField" { return "secure" }
+        // Some apps upload what is pasted, without a further button.
+        if step.verb == .attach { return "file" }
         // It shows more and changes nothing, and most lists have no label.
         if step.verb == .scroll { return nil }
         if step.verb == .key, let why = step.chord!.sensitive(on: line.kind) { return why }
