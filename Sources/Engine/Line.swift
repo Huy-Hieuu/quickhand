@@ -54,10 +54,11 @@ public struct Line: Equatable {
 
     init(kind: Kind, label: String) { self.kind = kind; self.label = label }
 
-    /// The line without indentation, which is also what a diff compares.
-    public func text(full: Bool = false) -> String {
+    /// The line without indentation, which is also what a diff compares. A plain text needs no role, so a line without one is a text.
+    /// `role` decides for a line whose place says something else: a row under its list has none either.
+    public func text(full: Bool = false, role: Bool? = nil) -> String {
         let limit = full ? Int.max : Line.limit
-        var out = "\(ref) \(kind.rawValue)"
+        var out = ref + (role ?? (kind != .text) ? " " + kind.rawValue : "")
         if cells.isEmpty { out += " " + quote(label, limit) } else { cells.forEach { out += " " + quote($0, limit) } }
         switch value {
         case .text(let text): out += " =" + quote(text, limit)
@@ -65,7 +66,7 @@ public struct Line: Equatable {
         case .number(let number): out += number == number.rounded() && abs(number) < 1e15 ? " =\(Int(number))" : " =\(number)"
         case nil: break
         }
-        if let total { out += " \(shown) of \(total) rows shown" }
+        if let total { out += shown == total ? " \(total) rows" : " \(shown) of \(total) rows" }
         return flags.reduce(out) { $0 + " " + $1 }
     }
 

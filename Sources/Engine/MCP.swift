@@ -59,20 +59,20 @@ public final class MCP {
             return ["name": name, "description": description, "annotations": ["readOnlyHint": reads], "inputSchema": schema]
         }
         return [
-            tool("see", "A window as lines `ref role \"label\" =value state`, or only what changed since you last saw it. With ref: that element. With nothing: the running apps.",
-                 ["app": app, "window": window, "ref": text, "all": ["type": "boolean", "description": "the whole window again, or the whole text of ref"]]),
-            tool("find", "The best matches for a text, as the same lines.", ["text": text, "app": app, "window": window, "role": text], ["text", "app"]),
+            tool("see", "A window as lines `ref role \"label\" =value state`, or only what changed since you last saw it. No role: a text, or a row under its list. With ref: that element. With nothing: the running apps.",
+                 ["app": app, "window": window, "ref": text, "controls": ["type": "boolean", "description": "no texts or rows"], "all": ["type": "boolean", "description": "whole window again, or whole text of ref"]]),
+            tool("find", "Best matches for a text, as such lines.", ["text": text, "app": app, "window": window, "role": text], ["text", "app"]),
             tool("act", """
-            Up to 16 steps in order, up to the first that is not ok. Replies with a verdict per step and what changed. A step is a list of words:
-            ["press",REF] ["set",REF,VALUE] (on/off for a box) ["select",REF] ["type",REF,TEXT] ["key",REF,"cmd+a"] ["scroll",REF,"down","2"] ["attach",REF,PATH] ["menu",APP,"File","Export..."] ["context",REF,"Copy"] (its context menu, without a title the list)
+            Up to 16 steps in order, until one is not ok. Replies with verdicts and what changed. A step is a list of words:
+            ["press",REF] ["set",REF,VALUE] (on/off for a box) ["select",REF] ["type",REF,TEXT] ["key",REF,"cmd+a"] ["scroll",REF,"down","2"] ["attach",REF,PATH] ["menu",APP,"File","Export..."] ["context",REF,"Copy"] (context menu, without a title its list)
             It may go on with "expect" and: REF,"enabled"|"disabled"|"gone" or REF,"value",TEXT or REF,"value~",PART or "exists",TEXT or "window",TITLE
             and with "--limit",MS. If a web field ignores typed text: ["type",REF,TEXT,"--via","event"].
             Or alone: ["send",FIELD,TEXT,"to",REF of the name above the chat] (+"--file",PATH). It answers sent, not_sent or unknown. Never repeat an unknown one.
-            Sensitive steps (send, delete, pay, passwords, return) are refused or need a person's finger. After failed or unverified, see the window before you repeat anything.
+            Sensitive steps (send, delete, pay, passwords, return) are refused or need a person's finger. After failed or unverified, see the window before repeating.
             """, ["steps": ["type": "array", "minItems": 1, "maxItems": 16, "items": ["type": "array", "items": text]]], ["steps"], reads: false),
             tool("wait", "Until something holds, then what changed. for: the words after \"expect\" in act.",
                  ["for": ["type": "array", "items": text], "app": app, "window": window, "limit_ms": ["type": "integer", "maximum": 10000]], ["for"]),
-            tool("look", "An image of a window or of ref. Costs far more than see: only for what text cannot say, such as a drawing or an unlabeled icon.",
+            tool("look", "An image of a window or of ref. Costs far more than see: only for what text cannot say, such as a drawing or icon.",
                  ["app": app, "window": window, "ref": text]),
         ]
     }()
@@ -95,6 +95,7 @@ public final class MCP {
         switch tool {
         case "see":
             let ref = try string("ref")
+            if ref == nil, arguments["controls"] as? Bool == true { words.append("--controls") }
             if arguments["all"] as? Bool == true { words.append(ref == nil ? "--all" : "--full") }
             if let ref { words += ["--", ref] }
         case "find":

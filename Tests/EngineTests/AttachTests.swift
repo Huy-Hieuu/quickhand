@@ -44,7 +44,7 @@ private final class Album {
     #expect(first.text.contains("class=file\nwould paste the file \"\(a.path)\" (7 bytes) into field \"Message\""), "\(first.text)")
     #expect(a.c.approve(first).ok && a.board.held.isEmpty)
     let done = a.attach()
-    #expect(done.ok && done.text.hasPrefix("step 1 ok via=ax"), "\(done.text)")
+    #expect(done.ok && done.text.hasPrefix("step 1 ok"), "\(done.text)")
     #expect(a.c.t.did == ["focus \(a.c.field)", "press \(a.paste)"] && a.board.held.count == 1 && a.board.back == 1)
     #expect(a.board.held[0].path != a.path && a.board.held[0].lastPathComponent == (a.path as NSString).lastPathComponent)
     #expect(try String(contentsOf: a.board.held[0], encoding: .utf8) == "picture")
@@ -84,7 +84,7 @@ private final class Album {
     a.preview = false
     #expect(a.c.approve(a.attach()).ok)
     let quiet = a.attach()
-    #expect(quiet.text.hasPrefix("step 1 no_change via=ax the app may take a paste only in front. --foreground") && a.c.desktop.back.isEmpty && a.board.back == 1, "\(quiet.text)")
+    #expect(quiet.text.hasPrefix("step 1 no_change the app may take a paste only in front. --foreground") && a.c.desktop.back.isEmpty && a.board.back == 1, "\(quiet.text)")
     a.preview = true
     #expect(a.c.approve(a.attach("--foreground")).ok)
     let front = a.attach("--foreground")

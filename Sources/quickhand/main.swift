@@ -4,6 +4,7 @@ import Foundation
 let usage = """
 quickhand apps                                     running apps
 quickhand see --app NAME [--window TITLE] [--all]  a window, or what changed since the last look
+quickhand see --app NAME --controls                only what can be operated, without texts and rows
 quickhand see REF [--full]                         one element, or everything inside a container
 quickhand find TEXT --app NAME [--role ROLE]       the best matches
 quickhand act press REF                            the element's default action

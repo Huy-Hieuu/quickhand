@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import run, tools
 
 QUOTED = r'"(?:[^"\\]|\\.)*"(?:\.\.\.\(\d+ characters\))?'
-LINE = re.compile(rf'( *)(e\d+) (\w+)((?: {QUOTED})+)(?: =({QUOTED}|\S+))?(?: (\d+) of (\d+) rows shown)?((?: [a-z]+)*)')
+LINE = re.compile(rf'( *)(e\d+)( \w+)?((?: {QUOTED})+)(?: =({QUOTED}|\S+))?(?:(?: (\d+) of)? (\d+) rows)?((?: [a-z]+)*)')
 
 
 def unquote(text):
@@ -33,8 +33,12 @@ def parse(text):
         if not match: raise ValueError(f"line {len(found) + 1} is not understood")
         depth, ref, role, labels, value, shown, total, flags = match.groups()
         value = None if value is None else unquote(value) if value.startswith('"') else {"on": True, "off": False}.get(value) if value in ("on", "off") else value
-        found.append({"depth": len(depth), "ref": ref, "role": role, "label": [unquote(t) for t in re.findall(QUOTED, labels)],
-                      "value": value, "shown": shown and int(shown), "total": total and int(total), "flags": flags.split()})
+        # What is directly inside the window of the first line has no space, and a line without a role is a row under its list, or a text.
+        depth = len(depth) + bool(found)
+        around = next((e for e in reversed(found) if e["depth"] < depth), None)
+        role = role.strip() if role else "row" if around and around["role"] == "list" else "text"
+        found.append({"depth": depth, "ref": ref, "role": role, "label": [unquote(t) for t in re.findall(QUOTED, labels)],
+                      "value": value, "shown": total and int(shown or total), "total": total and int(total), "flags": flags.split()})
     return found
 
 
@@ -91,16 +95,10 @@ def elements_of(reply):
     return "\n".join(itertools.takewhile(lambda line: not line.startswith("("), itertools.dropwhile(lambda line: not LINE.fullmatch(line), lines)))
 
 
-def narrower(lines):
-    """Everything is inside the window of the first line, so the first space of all others says nothing."""
-    first, *rest = lines.split("\n")
-    return "\n".join([first] + ([line[1:] for line in rest] if all(line.startswith(" ") for line in rest) else rest))
-
-
 def formats(reply):
     lines = elements_of(reply)
     elements = parse(lines)
-    return len(elements), {"our lines": lines, "our lines, one space less": narrower(lines), "TOON": as_toon(elements, False), "TOON, screen text quoted": as_toon(elements, True), "compact JSON": as_json(elements)}
+    return len(elements), {"our lines": lines, "TOON": as_toon(elements, False), "TOON, screen text quoted": as_toon(elements, True), "compact JSON": as_json(elements)}
 
 
 def counter():
@@ -146,7 +144,7 @@ def main():
                 if hasattr(tool, "engine"): tool.stop()
                 for fixture in opened: fixture.close()
     if replies:
-        print(f"| Window, {unit} | Elements | Our lines | One space less | TOON | TOON, screen text quoted | Compact JSON |\n|---|---|---|---|---|---|---|")
+        print(f"| Window, {unit} | Elements | Our lines | TOON | TOON, screen text quoted | Compact JSON |\n|---|---|---|---|---|---|---|")
         for name, reply in replies.items():
             n, texts = formats(reply)
             print(f"| {name} | {n} | " + " | ".join(str(count(t)) for t in texts.values()) + " |")

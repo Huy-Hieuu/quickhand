@@ -65,6 +65,9 @@ extension Session {
                 break
             }
         }
+        // Steps that simply worked are one line.
+        let plain = out.prefix { $0.hasSuffix(" ok") }.count
+        if plain > 1 { out.replaceSubrange(0..<plain, with: ["steps 1-\(plain) ok"]) }
         for (window, title, lines) in course.windows where course.touched.contains(window) {
             if course.touched.count > 1 { out.append("in \(quote(title)):") }
             if let now = course.fresh[window] ?? (try? read(window)) {
@@ -331,7 +334,7 @@ extension Session {
             if step.verb == .attach, verdict == .no_change, !step.foreground { reason = "the app may take a paste only in front. --foreground does that, and the person will see it" }
             try? log(verdict.rawValue)
             let returned = raised ? [back()] : []
-            let lines = ["\(verdict) via=\(via)" + (reason.isEmpty ? "" : " " + reason)] + (disrupted.map { [$0] } ?? []) + returned + (clip.map { [$0] } ?? [])
+            let lines = ["\(verdict)" + (via == .ax ? "" : " via=\(via)") + (reason.isEmpty ? "" : " " + reason)] + (disrupted.map { [$0] } ?? []) + returned + (clip.map { [$0] } ?? [])
                 + opened.compactMap { reader.name(window: $0).map { "+ " + $0.text() } }
             return (verdict, lines.joined(separator: "\n"))
         } catch let stop as Stopped {

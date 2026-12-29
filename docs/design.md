@@ -217,17 +217,16 @@ It keeps one "last shown" set of lines per window per client, which is small.
 
 ```
 e1 window "Invoice 0042"
- e2 button "Back"
- e3 field "Customer" ="Ada Example"
- e5 field "Amount" ="" focused
- e6 checkbox "Paid" =off
- e7 popup "Currency" ="EUR"
- e8 button "Send" disabled
- e4 list "Lines" 3 of 240 rows shown
-  e9 row "Paper A4" "12" "3.10"
-  e10 row "Ink black" "2" "19.00"
-  e11 row "Stapler" "1" "7.50"
-(11 elements, 237 rows not shown, 38 ms)
+e2 button "Back"
+e3 field "Customer" ="Ada Example"
+e5 field "Amount" ="" focused
+e6 checkbox "Paid" =off
+e7 popup "Currency" ="EUR"
+e8 button "Send" disabled
+e4 list "Lines" 3 of 240 rows
+ e9 "Paper A4" "12" "3.10"
+ e10 "Ink black" "2" "19.00"
+ e11 "Stapler" "1" "7.50"
 ```
 
 A diff uses the same lines.
@@ -235,8 +234,7 @@ A diff uses the same lines.
 ```
 ~ e5 field "Amount" ="12.50"
 ~ e8 button "Send"
-+ e12 text "Total 46.20"
-(2 changed, 1 added, 0 removed, 12 elements, 237 rows not shown, 31 ms)
++ e12 "Total 46.20"
 ```
 
 Rules.
@@ -247,6 +245,11 @@ Rules.
 - Text that came from the screen is always inside double quotes, with quotes, backslashes and line breaks escaped, and cut at a stated length.
   Everything outside quotes is written by the engine.
   So screen content cannot imitate an engine line, a ref or a verdict.
+- What goes without saying is not said: a line without a role is a text, or a row when it stands under its list, and in a diff a row is named.
+  What is directly inside the window is not indented.
+  A text that only repeats the label of the field right behind it is left out, and `find` still finds it.
+- A last line in parentheses stands only where something is missing: parts off screen, or a walk that stopped early.
+- `--controls` leaves out texts and rows, for an agent that knows which control it wants, and says how many.
 - Long text is cut with a marker, and `see e12 --full` returns the whole value.
 - Coordinates are not printed unless asked for.
   Refs replace them.
@@ -448,7 +451,7 @@ The agent wants to fill an amount and send an invoice in a fixture app.
 
 -> act  type e5 "12.50" expect e8 enabled then
         press e8        expect window "Sent"
-<- step 1 ok via=ax
+<- step 1 ok
    ~ e5 field "Amount" ="12.50"
    ~ e8 button "Send"
    step 2 refused class=send

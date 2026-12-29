@@ -114,7 +114,7 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
         switch args.verb {
         case "apps": try args.only(0, []); return try apps()
         case "see":
-            try args.only(1, ["app", "window", "all", "full"])
+            try args.only(1, ["app", "window", "all", "full", "controls"])
             if let ref = args.words.first { return try see(ref: ref, full: args["full"] != nil) }
             guard args["app"] != nil else { return try apps() }
             return try see(args, client)
@@ -125,10 +125,12 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
             let reading = try read(window, changedOnly: true)
             let all = meter.clock(\.text) { Engine.find(query, role: args["role"], in: reading) }, lines = all.prefix(8)
             // "Not there" is only true of a whole window.
-            if lines.isEmpty, reading.stopped != nil { throw Failure(.timeout, "no match so far, and it may still exist: \(reading.footer). Find it again, or see REF for one part of the window") }
-            let count = all.isEmpty ? "no match" : all.count > lines.count ? "\(lines.count) of \(all.count) matches" : all.count == 1 ? "1 match" : "\(all.count) matches"
+            if lines.isEmpty, reading.stopped != nil { throw Failure(.timeout, "no match so far, and it may still exist: \(reading.early!). Find it again, or see REF for one part of the window") }
+            // All matches of a whole window need no word about it.
+            let count = all.isEmpty ? ["no match"] : all.count > lines.count ? ["\(lines.count) of \(all.count) matches"] : []
+            let notes = count + (reading.early.map { [$0] } ?? [])
             let more = all.isEmpty && reading.rowsHidden + reading.offScreen > 0 ? ["Only what is on screen was searched, act scroll shows more."] : []
-            return (lines.map { $0.text() } + ["(\(count) in \(reading.footer))"] + more + (note.map { [$0] } ?? [])).joined(separator: "\n")
+            return (lines.map { $0.text() } + (notes.isEmpty ? [] : ["(\(notes.joined(separator: ", ")))"]) + more + (note.map { [$0] } ?? [])).joined(separator: "\n")
         default: throw Failure(.bad_request, "unknown verb, use apps, see, find, act, send, wait or look")
         }
     }
@@ -140,12 +142,12 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
 
     private func see(_ args: Arguments, _ client: String) throws -> String {
         let (window, note) = try target(args)
-        let reading = try read(window, changedOnly: args["all"] == nil)
+        let reading = try read(window, changedOnly: args["all"] == nil && args["controls"] == nil)
         let before = shown[client]?[window]
         // shortcut: past 64 clients the others get one full block again, evict by age if that ever shows
         if shown[client] == nil && shown.count >= 64 { shown = [:] }
         shown[client, default: [:]][window] = reading.lines
-        var text = meter.clock(\.text) { before == nil || args["all"] != nil ? block(reading) : diff(from: before!, to: reading) }
+        var text = meter.clock(\.text) { args["controls"] != nil ? block(reading, controls: true) : before == nil || args["all"] != nil ? block(reading) : diff(from: before!, to: reading) }
         if reading.lines.count == 1, reading.stopped == nil { text += "\nNothing in this window can be read as text, look gives an image." }
         return note.map { $0 + "\n" + text } ?? text
     }
@@ -297,7 +299,7 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
 struct Arguments {
     var verb = "", words: [String] = []
     private var options: [String: String] = [:]
-    private static let flags: Set = ["all", "full", "files"]
+    private static let flags: Set = ["all", "full", "files", "controls"]
 
     /// `byPosition` false: the options of a `send` are read as options.
     init(_ args: [String], byPosition: Bool = true) throws {

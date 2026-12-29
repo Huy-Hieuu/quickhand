@@ -16,13 +16,9 @@ public struct Reading {
     public var stopped: String?
     public var milliseconds = 0.0
 
-    var footer: String {
-        var parts = ["\(lines.count) elements"]
-        if rowsHidden > 0 { parts.append("\(rowsHidden) rows not shown") }
-        if offScreen > 0 { parts.append("\(offScreen) off screen") }
-        if let stopped { parts.append("stopped early: \(stopped), more exists") }
-        return parts.joined(separator: ", ") + String(format: ", %.0f ms", milliseconds)
-    }
+    /// Why something may be missing, nil when all of the window was read. Rows that are not shown stand in the line of their list.
+    var early: String? { stopped.map { "stopped early: \($0), more exists" } }
+    var gaps: [String] { (offScreen > 0 ? ["\(offScreen) off screen"] : []) + (early.map { [$0] } ?? []) }
 }
 
 public enum Resolution<Handle> {

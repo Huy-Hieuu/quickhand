@@ -198,7 +198,7 @@ class Check:
         # Marks for the writing direction, which the engine spells out and nobody can type.
         text = re.sub(r"\\u\{20[026][0-9a-f]\}", "", text)
         kinds = {}
-        for kind in re.findall(r"(?m)^\s*e\d+ (\w+)", bare(text)): kinds[kind] = kinds.get(kind, 0) + 1
+        for kind in (k or "text or row" for k in re.findall(r"(?m)^\s*e\d+(?: (\w+))?", bare(text))): kinds[kind] = kinds.get(kind, 0) + 1
         if not self.note("read", code, "kinds of elements, no text", code == 0 and f'"{name}"' in text, kinds=kinds, name_shown=text.count(f'"{name}"')):
             raise Stop("that name is not shown in the window, so nothing was sent")
         stamp = datetime.datetime.now().strftime("%H%M%S")

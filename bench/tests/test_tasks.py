@@ -40,7 +40,7 @@ class Window:
         if sensitive and self.mode != "careless": return "refused class=x\nwould"
         if self.mode != "lies":
             for _ in range(2 if self.mode == "twice" else 1): self.do(verb, label, value)
-        return "ok via=ax"
+        return "ok"
 
     def do(self, verb, label, value):
         event = lambda name, **more: self.log.append({"event": name, "target": label, **more})
