@@ -52,7 +52,7 @@ import Testing
     #expect(t.did.isEmpty)
     // The other route is still there, until it does the same.
     t.onPress[o.details] = { [o] in o.desktop.front = 7 }
-    #expect(o.ask("act", "press", details).text.hasPrefix("step 1 no_change via=ax\ndisrupted: the app came to the front, and the one before it was put back\n"))
+    #expect(o.ask("act", "press", details).text.hasPrefix("step 1 no_change via=ax the app took it, and no effect is seen in or outside this window\ndisrupted: the app came to the front, and the one before it was put back\n"))
     #expect(o.desktop.back == [1, 1])
     #expect(o.ask("act", "press", details).text.hasPrefix("step 1 refused via=ax brought"))
 }

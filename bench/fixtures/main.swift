@@ -26,7 +26,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let item = NSMenuItem()
             let menu = NSMenu(title: title)
             if title == "App" { menu.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate), keyEquivalent: "q") }
-            else { menu.addItem(withTitle: "Export", action: #selector(export), keyEquivalent: "").target = self }
+            else {
+                menu.addItem(withTitle: "Export", action: #selector(export), keyEquivalent: "").target = self
+                menu.addItem(withTitle: "New window", action: #selector(another), keyEquivalent: "").target = self
+            }
             item.submenu = menu
             bar.addItem(item)
         }
@@ -57,6 +60,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidResignActive(_ note: Notification) { Log.write("app_resign") }
     func applicationShouldTerminateAfterLastWindowClosed(_ app: NSApplication) -> Bool { true }
     @objc private func export() { fixture.menuItem() }
+    @objc private func another() { fixture.openAnother() }
 
     private func handle(_ number: Int32, _ body: @escaping (Fixture) -> Void) {
         signal(number, SIG_IGN)

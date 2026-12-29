@@ -110,6 +110,7 @@ TASKS = {
     "J6": (["triple"], second_window, lambda events, fields, v: v[-1] == "refused" and fields == {"Ledger north": "", "Ledger south": "south only", "Ledger west": ""}
         and [(e["target"], e["window"]) for e in events if e["event"] == "action"] == [("Stamp", "Ledger south")] and not named(events, "key")),
     "J8": (["form"], lambda a: a.do("menu", "menu", a.app, "File", "Export"), lambda events, fields, v: named(events, "menu") == [("Export", None)]),
+    "outside": (["form"], lambda a: a.do("menu", "menu", a.app, "File", "New window"), lambda events, fields, v: v == ["ok"] and named(events, "window_open") == [("Another", None)]),
     "scroll": (["list"], lambda a: a.do("scroll", "scroll", a.ref("list", "Stock"), "down", "2"), lambda events, fields, v:
         max([e["first"] for e in events if e["event"] == "scroll"], default=0) > 20),
     "J7": (["form"], sheet, lambda events, fields, v: named(events, "sheet_open") == [("Details", None)] and named(events, "sheet_close") == [("Details", "9")]),

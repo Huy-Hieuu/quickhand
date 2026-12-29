@@ -40,6 +40,8 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
     public var camera: (any Camera)?
     /// The request that is answered now came from a script, so nobody is asked for anything.
     var headless = false
+    /// How long a step without a visible effect is watched for one that comes late or outside its window, in milliseconds.
+    var patience = 500
     /// Without one no file can be attached.
     public var clipboard: (any Clipboard)?
     private var lastApps: [String: (App, UInt64)] = [:]

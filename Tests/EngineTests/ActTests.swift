@@ -17,6 +17,7 @@ final class Office {
         i.t.nodes[i.window]!.children += [details, close]
         desktop.running = [App(pid: 7, name: "Ledger", bundle: "org.example.ledger")]
         desktop.open = [7: [i.window]]
+        session.patience = 0
         _ = ask("see", "--app", "ledger")
     }
     func ask(_ args: String...) -> Reply { session.answer(args, client: "a") }
@@ -41,7 +42,7 @@ final class Office {
 @Test func pressSaysWhatItSaw() {
     let o = Office(), ref = o.ref("Details")
     // Nothing visible: not a success, and not tried again.
-    #expect(o.ask("act", "press", ref).text.hasPrefix("step 1 no_change via=ax\n(no change"))
+    #expect(o.ask("act", "press", ref).text.hasPrefix("step 1 no_change via=ax the app took it, and no effect is seen in or outside this window\n(no change"))
     // A focus that moved is no effect.
     o.i.t.onPress[o.details] = { [i = o.i] in i.t.nodes[i.amount]!.facts.focused = true }
     #expect(o.ask("act", "press", ref).text.hasPrefix("step 1 no_change"))
@@ -50,11 +51,47 @@ final class Office {
     #expect(opened.ok && opened.text.contains("+ ") && opened.text.contains("sheet \"Details\""))
     let extra = o.i.t.add("AXWindow", "Second", [])
     o.i.t.onPress[o.details] = { [o] in o.desktop.open[7]!.append(extra) }
-    #expect(o.ask("act", "press", ref).text.contains("window \"Second\""))
+    let second = o.ask("act", "press", ref)
+    #expect(second.ok && second.text.hasPrefix("step 1 ok via=ax outside this window: a new window opened\n+ ") && second.text.hasSuffix("window \"Second\""), "\(second.text)")
     o.i.t.onPress[o.details] = { [i = o.i] in i.t.nodes[i.window] = nil }
     let gone = o.ask("act", "press", ref)
     #expect(gone.ok && gone.text.hasSuffix("- \"Invoice 0042\" is gone"))
     #expect(o.i.t.did == Array(repeating: "press \(o.details)", count: 5))
+}
+
+/// A press that worked and shows nothing in its own window is not "no change".
+@Test func anEffectOutsideTheWindowIsSaid() {
+    let o = Office(), ref = o.ref("Details"), d = o.desktop
+    let other = o.i.t.add("AXWindow", "Second", [])
+    d.running.append(App(pid: 9, name: "Browser", bundle: "org.example.browser"))
+    func press(_ effect: @escaping () -> Void) -> Reply {
+        d.open[7] = [o.i.window, other]
+        d.screen = [1: (7, true), 2: (9, true), 3: (9, false)]
+        o.i.t.onPress[o.details] = effect
+        return o.ask("act", "press", ref)
+    }
+    #expect(press { d.screen[4] = (7, true) }.text == "step 1 ok via=ax outside this window: the app opened a sheet or panel")
+    // The name of an app is only said when that app may be read.
+    #expect(press { d.screen[4] = (9, true) }.text == "step 1 ok via=ax outside this window: another app opened a window right after")
+    o.policy += "\nallow org.example.browser"
+    #expect(press { d.screen[4] = (9, true) }.text == "step 1 ok via=ax outside this window: \"Browser\" opened a window right after")
+    // A window that was there and only came to the front, or one that is not shown, is no effect.
+    #expect(press { d.screen[3] = (9, true) }.text.hasPrefix("step 1 no_change"))
+    #expect(press { d.screen[4] = (9, false) }.text.hasPrefix("step 1 no_change"))
+    // Both: the change in the window speaks for itself.
+    let both = press { d.screen[4] = (7, true); o.i.t.nodes[o.i.amount]!.value = .text("5") }
+    #expect(both.ok && both.text.hasPrefix("step 1 ok via=ax\n~ "), "\(both.text)")
+    #expect(press { d.open[7] = [o.i.window]; o.i.t.nodes[other] = nil }.text == "step 1 ok via=ax outside this window: another window of the app closed")
+}
+
+/// Windows open later than the app falls quiet.
+@Test func aLateEffectIsWaitedFor() {
+    let o = Office(), ref = o.ref("Details"), late = o.i.t.add("AXWindow", "Late", [])
+    o.session.patience = 2000
+    var looks = 0
+    o.i.t.onPress[o.details] = { [o] in o.desktop.onWindows = { looks += 1; if looks == 4 { o.desktop.open[7]!.append(late) } } }
+    let reply = o.ask("act", "press", ref)
+    #expect(reply.ok && reply.text.contains("a new window opened\n+ ") && o.i.t.did.count == 1, "\(reply.text)")
 }
 
 @Test func checkboxesAndRows() {

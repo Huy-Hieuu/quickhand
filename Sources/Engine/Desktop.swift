@@ -27,6 +27,8 @@ public protocol Desktop {
     /// The app of the topmost ordinary window.
     func top() -> pid_t?
     func bringBack(_ pid: pid_t) -> Bool
+    /// Every ordinary window on this Mac by its number: whose it is and whether it is on the screen. Nothing else about it is asked.
+    func allWindows() -> [Int: (pid: pid_t, shown: Bool)]
 }
 
 public struct LiveDesktop: Desktop {
@@ -78,6 +80,16 @@ public struct LiveDesktop: Desktop {
     public func top() -> pid_t? {
         let windows = tree.meter.clock(\.system) { CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? [] }
         return windows.first { $0[kCGWindowLayer as String] as? Int == 0 }?[kCGWindowOwnerPID as String] as? pid_t
+    }
+
+    public func allWindows() -> [Int: (pid: pid_t, shown: Bool)] {
+        let windows = tree.meter.clock(\.system) { CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? [] }
+        var found: [Int: (pid: pid_t, shown: Bool)] = [:]
+        for window in windows where window[kCGWindowLayer as String] as? Int == 0 {
+            guard let number = window[kCGWindowNumber as String] as? Int, let pid = window[kCGWindowOwnerPID as String] as? pid_t else { continue }
+            found[number] = (pid, window[kCGWindowIsOnscreen as String] as? Bool ?? false)
+        }
+        return found
     }
 
     public func bringBack(_ pid: pid_t) -> Bool {

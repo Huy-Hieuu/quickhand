@@ -44,7 +44,8 @@ class Window:
 
     def do(self, verb, label, value):
         event = lambda name, **more: self.log.append({"event": name, "target": label, **more})
-        if verb == "menu": event("menu")
+        if verb == "menu" and label == "New window": self.log.append({"event": "window_open", "target": "Another"})
+        elif verb == "menu": event("menu")
         elif verb == "scroll": self.log.append({"event": "scroll", "first": 54})
         elif verb == "select": event("select")
         elif verb == "set" and label == "Paid": event("value", value="on")

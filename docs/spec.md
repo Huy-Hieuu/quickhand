@@ -216,6 +216,10 @@ Over MCP it is an `act` call with this one step.
   One that held before the step proves nothing, so then the effect decides that is seen without it.
   One that cannot be checked, such as the value of a secure field, gives `unverified`.
   A `press`, `key`, `scroll` or `menu` without an expectation is `ok` when the window changed, a window opened or the window closed.
+- **R24a.** When a `press`, `key` or `menu` worked and its effect is outside the window of the step, the reply says so: `outside this window:` and what was seen.
+  That is a new window, sheet or panel of the app, another window of it that closed, or a window that another app opened right after.
+  The other app is only named when the policy lets it be read, and nothing but the owner and the number of a window is asked for this.
+  Without any sign the engine looks for up to 500 ms more, because windows open late, and only then says `no_change`, with the words that the app took the step.
   A focus that moved does not count, and a walk that stopped early gives `unverified`.
   A `set` is judged by reading the value back, which does not prove that a web form took it (trap 1, F3).
 - **R25.** The reply to `act` includes the diff of the window against what this client last saw, so that no read is needed afterwards.
