@@ -28,6 +28,8 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
     var shown: [String: [T.Handle: [Line]]] = [:]
     /// Always there, and of no use while the policy does not let sensitive steps ask: see `asking`.
     let approvals: Approvals
+    /// Leave to send ahead of time. Only `send` asks here.
+    let grants: Grants
     /// Without one there are no images.
     public var camera: (any Camera)?
     private var lastApps: [String: (App, UInt64)] = [:]
@@ -35,12 +37,14 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
     /// The policy is asked for on every request, so a change to it counts at once. Without one nothing can be operated.
     public init(tree: T, desktop: D, policy: @escaping () throws -> Policy = { Policy() }, log: @escaping (Record) throws -> Void = { _ in }, meter: Meter = Meter()) {
         approvals = Approvals({ try EnclavePresence() })
+        grants = Grants({ try EnclavePresence() }, now: Approvals.clock)
         self.tree = tree; self.desktop = desktop; self.policy = policy; self.log = log; self.meter = meter
         reader = Reader(tree)
     }
 
     /// With another kind of proof than the finger. Not public, so only the tests can come this way.
     init(tree: T, desktop: D, policy: @escaping () throws -> Policy, log: @escaping (Record) throws -> Void, approvals: Approvals) {
+        grants = approvals.grants()
         self.tree = tree; self.desktop = desktop; self.policy = policy; self.log = log; self.approvals = approvals
         meter = Meter()
         reader = Reader(tree)
@@ -57,6 +61,9 @@ public final class Session<T: Tree, D: Desktop> where T.Handle == D.Handle {
         do {
             let args = try Arguments(args)
             if args.verb == "approve" { return Reply(ok: true, text: try approve(args, client)) }
+            if args.verb == "grant" { return Reply(ok: true, text: try grant(args, client)) }
+            if args.verb == "grants" { try args.only(0, []); return Reply(ok: true, text: listGrants()) }
+            if args.verb == "revoke" { return Reply(ok: true, text: try revoke(args, client)) }
             if args.verb == "look" { return try look(args, client) }
             if args.verb == "send" { return try send(args.words, client) }
             return args.verb == "act" ? try act(args.words, client) : args.verb == "wait" ? try wait(args, client) : Reply(ok: true, text: try run(args, client))
