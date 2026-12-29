@@ -215,13 +215,14 @@ extension Session {
             guard reader.window(of: button) == window, sends(button) else { throw Stopped(verdict: .refused, reason: "\(button) is not an enabled button of this window that is called Send and nothing more") }
             return button
         }
-        let end = DispatchTime.now().uptimeNanoseconds + 1_500_000_000
+        // Written through accessibility, a text can stand in the field for seconds before the app brings its button.
+        let wait = max(1500, it.limit), end = DispatchTime.now().uptimeNanoseconds + UInt64(wait) * 1_000_000
         while true {
             // Some apps only show it once there is a text.
             let found = try read(window).lines.filter { $0.kind == .button && sends($0.ref) }
             if found.count == 1 { return found[0].ref }
             if found.count > 1 { throw Stopped(verdict: .refused, reason: "\(found.count) buttons send here, name one with --button: " + found.map(\.ref).joined(separator: " ")) }
-            if DispatchTime.now().uptimeNanoseconds >= end { throw Stopped(verdict: .refused, reason: "there is no enabled button called Send. If it is called something else, the person can add a line `send WORD` to policy.txt. If the app ignored the text: --via event") }
+            if DispatchTime.now().uptimeNanoseconds >= end { throw Stopped(verdict: .refused, reason: "no enabled button called Send came within \(wait) ms. If it is called something else, the person can add a line `send WORD` to policy.txt. If the app ignored the text: --via event") }
             usleep(100_000)
         }
     }

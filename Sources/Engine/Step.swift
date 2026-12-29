@@ -1,6 +1,6 @@
 /// One step of `act`. Every verb takes a fixed number of words, so a text to type can be any word, `then` included.
 struct Step {
-    enum Verb: String { case press, set, select, type, key, scroll, menu, attach }
+    enum Verb: String { case press, set, select, type, key, scroll, menu, context, attach }
     var verb: Verb
     /// The app for `menu`, a ref for all others.
     var ref: String
@@ -8,8 +8,10 @@ struct Step {
     /// How long the app may take to come to rest and an expectation to come true (R23).
     var limit = 1500
     var expect: Expectation?
-    /// Only for `attach`: the copy that is pasted, and whether the app may come to the front for it.
-    var file: Staged?, foreground = false
+    /// Only for `attach`: the copy that is pasted.
+    var file: Staged?
+    /// Whether the app may come to the front for this step.
+    var foreground = false
 
     static let most = 16
 
@@ -26,7 +28,7 @@ struct Step {
 
     private init(_ rest: inout ArraySlice<String>) throws {
         guard let verb = rest.popFirst().flatMap(Verb.init) else {
-            throw Failure(.bad_request, "a step is press REF, set REF VALUE, select REF, type REF TEXT, key REF CHORD, scroll REF DIRECTION, attach REF PATH or menu APP TITLE TITLE")
+            throw Failure(.bad_request, "a step is press REF, set REF VALUE, select REF, type REF TEXT, key REF CHORD, scroll REF DIRECTION, attach REF PATH, context REF TITLE or menu APP TITLE TITLE")
         }
         self.verb = verb
         ref = try rest.next("\(verb) needs \(verb == .menu ? "an app" : "a ref")")
@@ -48,6 +50,9 @@ struct Step {
         case .menu:
             while let word = rest.first, !["then", "expect"].contains(word), !word.hasPrefix("--") { path.append(word); rest.removeFirst() }
             guard path.count > 1 else { throw Failure(.bad_request, "menu needs an app, a menu and an item") }
+        case .context:
+            // Without a title it only says what is in the menu.
+            if let word = rest.first, !["then", "expect"].contains(word), !word.hasPrefix("--") { path = [word]; rest.removeFirst() }
         }
         while let word = rest.first, word != "then" {
             rest.removeFirst()
@@ -58,7 +63,7 @@ struct Step {
             case "--limit":
                 guard let ms = Int(try rest.next("--limit needs milliseconds")), 1...10_000 ~= ms else { throw Failure(.bad_request, "--limit is 1 to 10000 milliseconds") }
                 limit = ms
-            case "--foreground" where verb == .attach: foreground = true
+            case "--foreground" where [.attach, .menu, .context].contains(verb): foreground = true
             case "expect" where expect == nil: expect = try Expectation(&rest)
             default: throw Failure(.bad_request, "\(quote(word)) is not understood after \(verb)")
             }
@@ -106,5 +111,5 @@ private extension ArraySlice<String> {
     }
 }
 
-/// The rungs (D9). The third one, the foreground, exists for `attach` alone and only when the caller asks for it (R27).
+/// The rungs (D9). The third one, the foreground, exists for `attach`, `menu` and `context` and only when the caller asks for it (R27).
 enum Via: String { case ax, event, foreground }

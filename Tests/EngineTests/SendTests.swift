@@ -159,6 +159,20 @@ final class Chat {
     #expect(c.send("hi").text.contains("2 buttons send here, name one with --button") && c.presses == 0)
 }
 
+/// An app that takes a written text at once and brings its button later.
+@Test func aSendButtonThatComesLateIsWaitedFor() {
+    let c = Chat(), button = c.button
+    c.t.nodes[c.window]!.children.removeAll { $0 == button }
+    let start = ContinuousClock.now
+    c.t.onCall = { [c] in
+        if c.t.nodes[c.field]!.value == .text("hi"), start.duration(to: .now) > .milliseconds(1700), !c.t.nodes[c.window]!.children.contains(button) { c.t.nodes[c.window]!.children.append(button) }
+    }
+    let args = ["send", c.ref(c.field), "hi", "to", c.ref(c.name), "--limit", "4000"]
+    #expect(c.approve(c.session.answer(args, client: "a")).ok)
+    let reply = c.session.answer(args, client: "a")
+    #expect(reply.ok && c.presses == 1, "\(reply.text)")
+}
+
 @Test func badSends() {
     let c = Chat()
     for args in [["send"], ["send", "e1", "x"], ["send", "e1", "x", "e2", "e3"], ["send", "e1", " ", "to", "e2"], ["send", "e1", "x", "to", "e2", "--via", "ax"], ["send", "e1", "x", "to", "e2", "--foo", "1"], ["send", "e1", "x", "to", "e2", "--limit"]] {
