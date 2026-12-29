@@ -17,6 +17,7 @@ For an MCP client the command is `quickhand mcp`, with the tools `see`, `find`, 
 quickhand see --app TextEdit
 quickhand find "Save" --app TextEdit
 quickhand act press e12
+quickhand send e40 "On my way" to e12
 quickhand act set e5 "12.50" expect e8 enabled then menu TextEdit "File" "Export as PDF..."
 ```
 
@@ -24,6 +25,7 @@ An action needs your permission per app: a line `allow com.apple.TextEdit` in `~
 Once that file has an `allow` line, only the listed apps can be read, too.
 Sending, submitting, deleting, paying, unlabeled buttons, password fields, Return and unknown shortcuts are refused.
 A line `sensitive touchid` in that file makes each of them wait for your finger instead: `quickhand approve ID` shows the Touch ID sheet with the exact step, and the approval is good for that step, once, within 5 minutes.
+`quickhand send FIELD TEXT to RECIPIENT` sends one message and answers `sent`, `not_sent` or `unknown`, after reading the conversation. An unknown one is never sent again without your finger.
 Run `swift run -c release presence` once before you switch it on: it shows you that the sheet cannot be passed without a finger on your Mac.
 This guards against a mistaken agent, not against hostile software running as you, see `docs/design.md`, D12.
 Every action is logged in `actions.jsonl` next to that file, without typed text.

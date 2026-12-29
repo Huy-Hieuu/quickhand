@@ -67,6 +67,7 @@ public final class MCP {
             ["press",REF] ["set",REF,VALUE] (on/off for a box) ["select",REF] ["type",REF,TEXT] ["key",REF,"cmd+a"] ["scroll",REF,"down","2"] ["menu",APP,"File","Export..."]
             It may go on with "expect" and: REF,"enabled"|"disabled"|"gone" or REF,"value",TEXT or REF,"value~",PART or "exists",TEXT or "window",TITLE
             and with "--limit",MS. If a web field ignores typed text: ["type",REF,TEXT,"--via","event"].
+            Or one message alone: ["send",FIELD,TEXT,"to",REF of the name above the conversation]. It answers sent, not_sent or unknown. Never repeat an unknown one.
             Sensitive steps (send, delete, pay, passwords, return) are refused or need a person's finger. After failed or unverified, see the window before you repeat anything.
             """, ["steps": ["type": "array", "minItems": 1, "maxItems": 16, "items": ["type": "array", "items": text]]], ["steps"], reads: false),
             tool("wait", "Until something holds, then what changed. for: the words after \"expect\" in act.",

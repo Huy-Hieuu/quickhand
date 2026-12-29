@@ -11,6 +11,11 @@ final class FakeTree: Tree {
     var nodes: [Int: Node] = [:], next = 0, calls = 0, secureReads = 0, silent = false, timeouts = 0, slowValues = false
     var onCall = {}, labels: [Int: String] = [:]
     func label(for h: Int) -> String { labels[h] ?? "" }
+    func around(_ h: Int) -> [String]? {
+        var roles: [String] = [], at = h
+        while let parent = nodes.first(where: { $0.value.children.contains(at) }) { roles.append(parent.value.facts.role); at = parent.key }
+        return roles.isEmpty ? nil : roles
+    }
 
     func add(_ role: String, _ title: String = "", value: Value? = nil, id: String = "", subrole: String = "", frame: CGRect? = nil, _ children: [Int] = []) -> Int {
         var facts = Facts(role: role)

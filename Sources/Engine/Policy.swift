@@ -8,11 +8,13 @@ public struct Policy {
     private var denied = Policy.never
     /// Whether a sensitive step may ask for a finger. It lets nothing through by itself: without this line no one is asked, and with it nothing runs without one.
     private(set) var asks = false
+    /// All that a Send button may be called, for `send`. A longer label such as "Send payment" is another button.
+    private var sending: Set = ["send", "sendmessage"]
     private var verbs = ["send", "submit", "post", "publish", "delete", "remove", "erase", "pay", "buy", "purchase", "order", "transfer", "confirm", "signin"]
 
     public init() {}
 
-    /// Lines of `allow BUNDLE_ID`, `deny BUNDLE_ID`, `verb WORD` and `sensitive touchid`, and `#` for a comment. A line it does not know closes everything.
+    /// Lines of `allow BUNDLE_ID`, `deny BUNDLE_ID`, `verb WORD`, `send LABEL` and `sensitive touchid`, and `#` for a comment. A line it does not know closes everything.
     public init(_ text: String) throws {
         for (n, line) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
             let line = line.trimmingCharacters(in: .whitespaces)
@@ -24,6 +26,9 @@ public struct Policy {
             case "allow": allowed.insert(parts[1].lowercased())
             case "deny": denied.append(parts[1].lowercased())
             case "verb" where !Self.letters(parts[1]).isEmpty: verbs.append(Self.letters(parts[1]))
+            case "send" where !Self.letters(parts[1]).isEmpty:
+                sending.insert(Self.letters(parts[1]))
+                verbs.append(Self.letters(parts[1]))        // what sends is sensitive everywhere
             case "sensitive" where parts[1].lowercased() == "touchid": asks = true
             default: throw bad
             }
@@ -75,7 +80,14 @@ public struct Policy {
         return nil
     }
 
-    /// The same for a menu item, whose whole path counts, and which can also be destructive in ways a button rarely is.
+    /// Whether a button sends and does nothing else: its label is one of the known ones, and nothing about it speaks of paying, deleting and the like.
+    func sends(_ line: Line, _ facts: Facts) -> Bool {
+        guard line.kind == .button, sending.contains(Self.letters(line.label)) else { return false }
+        let names = [facts.title, facts.description, facts.identifier].map(Self.letters)
+        return !verbs.contains { verb in !sending.contains(verb) && names.contains { $0.contains(verb) } }
+    }
+
+    /// `sensitive` for a menu item, whose whole path counts, and which can also be destructive in ways a button rarely is.
     func sensitive(menu path: [String], _ facts: Facts) -> String? {
         let destructive = ["trash", "empty", "discard", "clear", "reset", "revert", "quit", "logout", "restart", "shutdown", "services"]
         let names = path + [facts.title, facts.description, facts.identifier]

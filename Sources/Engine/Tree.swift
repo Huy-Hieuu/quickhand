@@ -68,6 +68,9 @@ public protocol Tree {
     /// Children on screen where the element can tell (tables, outlines, lists), else all, with the full count.
     func children(_ handle: Handle, role: String) -> (shown: [Handle], total: Int)
 
+    /// The roles of everything around an element, the nearest first, up to its window. Nil when that cannot be told.
+    func around(_ handle: Handle) -> [String]?
+
     /// What the app reported since a point in its log, nil when nobody listens to it. `since` nil asks for the point only.
     func changes(_ window: Handle, since: Int?) -> Changes<Handle>?
     /// The app left out a change. Nobody listens to it any more.
