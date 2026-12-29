@@ -54,6 +54,14 @@ public struct Early<Handle> {
     public init() {}
 }
 
+/// What came of asking for a context menu. An app can say yes and show none, so the answer and the menu are two things.
+public struct Opening<Handle> {
+    public var delivery: Delivery, menu: Handle?
+    /// A menu is on the screen, also when what is in it cannot be found.
+    public var seen: Bool
+    public init(_ delivery: Delivery, menu: Handle? = nil, seen: Bool = false) { self.delivery = delivery; self.menu = menu; self.seen = seen }
+}
+
 /// The app side of a read. The live one calls the Accessibility API, the tests use a tree in memory.
 public protocol Tree {
     associatedtype Handle: Hashable
@@ -90,6 +98,10 @@ public protocol Tree {
     /// Puts a text in at the cursor, or at the end when the element does not have the focus. Never over a text that is there.
     func insert(_ handle: Handle, _ text: String) -> Delivery
     func focus(_ handle: Handle) -> Delivery
+    /// Asks an element once for its context menu, and looks for the menu for up to `limit` milliseconds.
+    func openMenu(_ handle: Handle, limit: Int) -> Opening<Handle>
+    /// Closes an open menu without choosing. False when it is still there.
+    func closeMenu(_ menu: Handle) -> Bool
     /// Puts the cursor behind the text. False when that cannot be done.
     func cursorToEnd(_ handle: Handle) -> Bool
     var canPost: Bool { get }

@@ -17,7 +17,7 @@ struct Stopped: Error { var verdict: Verdict, reason: String
     var code: String { verdict == .refused && reason.hasPrefix("class=") ? Verdict.needs_permission.rawValue : verdict.rawValue }
 }
 
-enum Route { case press, select, write(Value), insert(String), keys([Key]), scroll, paste, nothing }
+enum Route { case press, select, write(Value), insert(String), keys([Key]), scroll, paste, context, nothing }
 
 struct Target<Handle> { var handle: Handle, line: Line, route: Route, window: Handle?, app: App, title: String
     /// Why the step is sensitive and what it would do. Set, it may only be delivered with an approval.
@@ -185,7 +185,7 @@ extension Session {
                 if paste == nil { throw Stopped(verdict: .refused, reason: "the app has no menu item for cmd+V, nothing was pasted") }
             }
 
-            let looks = [.press, .key, .scroll, .menu, .attach].contains(step.verb) || step.expect?.needsRead == true
+            let looks = [.press, .key, .scroll, .menu, .context, .attach].contains(step.verb) || step.expect?.needsRead == true
             var before: Reading?
             if let window = target.window, looks || shown[client]?[window] == nil && !course.windows.contains(where: { $0.handle == window }) {
                 before = try course.fresh[window] ?? read(window)
@@ -196,10 +196,41 @@ extension Session {
             try open { before! }
             let windows = Set(desktop.windows(of: app) ?? [])
             // What only looks at the window has no effect elsewhere that is worth a word.
-            let reaches = [.press, .key, .menu].contains(step.verb) || step.verb == .select && target.line.kind == .menuitem
+            let reaches = [.press, .key, .menu].contains(step.verb) || step.verb == .context && !step.path.isEmpty || step.verb == .select && target.line.kind == .menuitem
             let everywhere = reaches ? desktop.allWindows() : [:]
             // An expectation that is true already proves nothing about the step.
             let heldBefore = step.expect.flatMap { holds($0, app, before) } == true
+
+            /// What came of a context menu: what is in it, or why nothing could be done with it.
+            var listed: String?, menuless: (verdict: Verdict, reason: String)?
+            /// Opens the menu of the element and chooses in it, or reads it out. A menu that can be reached is never left open.
+            func choose() -> Delivery {
+                let opening = tree.openMenu(target.handle, limit: step.limit)
+                if case .refused = opening.delivery { return opening.delivery }
+                guard let menu = opening.menu else {
+                    menuless = opening.seen ? (.unverified, "a menu opened and cannot be read, it may still be open")
+                        : (opening.delivery == .done ? .no_change : .unverified, (opening.delivery == .done ? "the app said yes and no menu appeared" : "the app did not answer and no menu appeared")
+                            + (step.foreground || front.is ? "" : ". It may open only in front: --foreground does that, and the person will see it"))
+                    return opening.delivery
+                }
+                func closed(_ text: String) -> String { tree.closeMenu(menu) ? text : text + "\nThe menu is still open, a person has to close it." }
+                let items = tree.children(menu, role: "AXMenu").shown.compactMap { item -> (handle: T.Handle, facts: Facts)? in
+                    if case .alive(let facts) = tree.look(item), !facts.title.isEmpty { (item, facts) } else { nil }
+                }
+                let titles = items.prefix(30).map { quote($0.facts.title) + ($0.facts.enabled ? "" : " disabled") }.joined(separator: ", ") + (items.count > 30 ? " and \(items.count - 30) more" : "")
+                guard let name = step.path.first else { listed = closed("its menu has: " + titles); return .done }
+                let fitting = items.filter { Self.plain($0.facts.title) == Self.plain(name) }
+                guard fitting.count == 1 else { return .refused(closed("\(fitting.count) items are called \(quote(name)), there are: \(titles)")) }
+                let item = fitting[0]
+                if !item.facts.enabled { return .refused(closed("\(quote(name)) is disabled")) }
+                if !tree.children(item.handle, role: "AXMenuItem").shown.isEmpty { return .refused(closed("\(quote(name)) is a menu and not an item")) }
+                // The item itself can say more than the title that was asked for.
+                do { if target.risk == nil, let what = try policy().sensitive(menu: step.path, item.facts) { return .refused(closed("class=\(what), and a person has to choose \(quote(name))")) } }
+                catch { return .refused(closed("the policy cannot be read")) }
+                let chosen = tree.press(item.handle)
+                if case .refused(let why) = chosen { return .refused(closed(why)) }
+                return chosen
+            }
 
             func deliver() -> Delivery {
                 course.fresh = [:]
@@ -213,6 +244,7 @@ extension Session {
                     case .scroll: tree.scroll(target.handle, step.direction, step.pages)
                     case .paste:
                         if clipboard!.hold(step.file!.copy) { { holding = true; return tree.press(paste!) }() } else { .refused("the clipboard does not take the file") }
+                    case .context: choose()
                     case .nothing: .done
                     }
                 }
@@ -271,13 +303,13 @@ extension Session {
             }
             var elsewhere = outside()
             var (verdict, reason) = judge(step, target, before, after, elsewhere != nil)
-            if reaches, step.expect == nil, verdict == .no_change, delivery == .done {
+            if reaches, menuless == nil, step.expect == nil, verdict == .no_change, delivery == .done {
                 // Opening a window takes an app longer than the quiet moment that ends a step.
                 let end = DispatchTime.now().uptimeNanoseconds + UInt64(min(patience, step.limit)) * 1_000_000
                 while elsewhere == nil, DispatchTime.now().uptimeNanoseconds < end { usleep(50_000); elsewhere = outside() }
                 after = look()
                 (verdict, reason) = judge(step, target, before, after, elsewhere != nil)
-                if verdict == .no_change { reason = "the app took it, and no effect is seen in or outside this window" }
+                if verdict == .no_change { reason = "the app took it, and no effect is seen in or outside this window" + (step.verb == .menu && !step.foreground && !front.is ? ". If it works only in front: --foreground" : "") }
             }
             if let elsewhere, verdict == .ok {
                 let still = before.flatMap { was in after.map { calm(was, step.verb) == calm($0, step.verb) } } ?? false
@@ -290,6 +322,11 @@ extension Session {
                 else if held == false { (verdict, reason) = (.failed, "expected \(expect.words)" + (elsewhere.map { ", and outside this window: " + $0 } ?? "")) }
                 else if !heldBefore { (verdict, reason) = (.ok, "") }
                 else if verdict != .ok && reason.isEmpty { reason = "\(expect.words) was true before already" }
+            }
+            if let menuless { (verdict, reason) = menuless }
+            if let listed {
+                (verdict, reason) = (.ok, listed)
+                if let window = target.window { course.outside.insert(window) }
             }
             if step.verb == .attach, verdict == .no_change, !step.foreground { reason = "the app may take a paste only in front. --foreground does that, and the person will see it" }
             try? log(verdict.rawValue)
@@ -318,7 +355,8 @@ extension Session {
         case .stale(let lines): throw Stopped(verdict: .stale, reason: staleReason(step.ref, lines))
         case .found(let handle, let line, let facts):
             record.role = line.kind.rawValue
-            record.label = String(line.label.prefix(Line.limit))
+            // A context menu mostly belongs to a message or a row, whose text is nobody's business here.
+            record.label = String((step.verb == .context ? step.path.first ?? "" : line.label).prefix(Line.limit))
             // A panel inside a window can belong to another process, such as a password manager's.
             if let owner = desktop.owner(of: handle), try policy().denies(owner) { throw Failure(.out_of_scope, "\(quote(owner.name)) is never read or operated, a person has to do that part") }
             var risk: (what: String, would: String)?
@@ -330,10 +368,11 @@ extension Session {
                 case .type: "type \(value) into \(element)"
                 case .attach: "paste \(step.file!.words) into \(element)" + (step.foreground ? ", with the app in front," : "")
                 case .key: "send the key \(value) to \(element)"
+                case .context: "choose \(step.path.map { quote($0) }.joined()) in the menu of \(element)" + (step.foreground ? ", with the app in front," : "")
                 default: "\(step.verb) \(element)"
                 }
                 risk = (what, "\(would) in \(quote(title)) (\(quote(app.name)))")
-                if asks { try approvable(risk!, [step.value ?? "", line.label, title, app.name]) }
+                if asks { try approvable(risk!, [step.value ?? "", step.path.first ?? "", line.label, title, app.name]) }
             }
             if !facts.enabled && step.verb != .scroll { throw Stopped(verdict: .refused, reason: "it is disabled") }
             return Target(handle: handle, line: line, route: try route(step, line), window: window, app: app, title: title, risk: risk)
@@ -378,10 +417,9 @@ extension Session {
                 return facts.role == "AXMenu" ? entries(child, facts.role) : [(child, facts)]
             }
         }
-        func plain(_ title: String) -> String { title.lowercased().replacing("…", with: "...").trimmingCharacters(in: .whitespaces) }
         var last = Facts(role: "AXMenuBar")
         for (depth, name) in step.path.enumerated() {
-            let all = entries(at, last.role), fitting = all.filter { plain($0.facts.title) == plain(name) }
+            let all = entries(at, last.role), fitting = all.filter { Self.plain($0.facts.title) == Self.plain(name) }
             guard fitting.count == 1 else {
                 let named = all.map(\.facts.title).filter { !$0.isEmpty }
                 let titles = named.prefix(30).map { quote($0) }.joined(separator: ", ") + (named.count > 30 ? " and \(named.count - 30) more" : "")
@@ -401,6 +439,9 @@ extension Session {
         return Target(handle: at, line: Line(kind: .menuitem, label: last.title), route: .press, window: window, app: app, title: title, risk: risk)
     }
 
+    /// A menu title as a person types it.
+    private static func plain(_ title: String) -> String { title.lowercased().replacing("…", with: "...").trimmingCharacters(in: .whitespaces) }
+
     private static func keys(_ text: String) -> [Key] { text.map { Key(text: String($0)) } }
 
     private func route(_ step: Step, _ line: Line) throws -> Route {
@@ -409,6 +450,7 @@ extension Session {
         switch (step.verb, line.kind) {
         case (.scroll, .window), (.scroll, .sheet): throw no("name something inside the part that should scroll")
         case (.scroll, _): return .scroll
+        case (.context, _): return .context
         case (.press, .popup): throw no(menu + ", set may work on a web page")
         case (.press, .menubutton), (.key, .popup), (.key, .menubutton): throw no(menu)
         case (.key, _): return .keys([step.chord!.key])
@@ -464,7 +506,7 @@ extension Session {
         case .select where was.kind == .row || was.kind == .radio:
             guard let now = now() else { return (.unverified, "it is gone") }
             return now.flags.contains("selected") || now.value == .number(1) ? (.ok, "") : (.no_change, "")
-        case .select, .press, .key, .scroll, .menu, .attach:
+        case .select, .press, .key, .scroll, .menu, .context, .attach:
             if opened { return (.ok, "") }
             guard let after, let before else {
                 guard let window = target.window else { return (.unverified, "the app has no window to look at") }

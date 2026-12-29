@@ -113,6 +113,40 @@ final class Office {
     #expect(o.i.t.did.isEmpty)
 }
 
+/// The menu of a row, with an app that shows it only in front, as some do.
+@Test func aContextMenuIsOnlyOpenWhenItIsSeen() {
+    let o = Office(), t = o.i.t, row = t.nodes[o.i.list]!.children[1], ref = o.ref("Ink")
+    let copy = t.add("AXMenuItem", "Copy"), gone = t.add("AXMenuItem", "Delete"), odd = t.add("AXMenuItem", "Archive", id: "deleteLater"), more = t.add("AXMenuItem", "More", [t.add("AXMenu", [])])
+    t.nodes[gone]!.facts.enabled = false
+    let menu = t.add("AXMenu", [copy, gone, odd, more])
+    t.menus[row] = menu
+    #expect(o.ask("act", "context", o.ref("Amount")).text == "step 1 refused it has no context menu")
+
+    #expect(o.ask("act", "context", ref).text == "step 1 ok via=ax its menu has: \"Copy\", \"Delete\" disabled, \"Archive\", \"More\"")
+    #expect(t.did == ["open \(row)", "close \(menu)"])
+    t.onPress[copy] = { [i = o.i] in t.openMenus = []; t.nodes[i.amount]!.value = .text("Ink") }
+    let chosen = o.ask("act", "context", ref, "copy")
+    #expect(chosen.ok && chosen.text.contains("=\"Ink\"") && t.did.last == "press \(copy)", "\(chosen.text)")
+    // What the person did not see chosen: an item that is not there, one that is a menu, and those that need a person.
+    for (title, said) in [("Paste", "0 items are called \"Paste\", there are: "), ("More", "is a menu"), ("Archive", "class=delete"), ("Delete", "class=delete\nwould choose \"Delete\" in the menu of row")] {
+        let reply = o.ask("act", "context", ref, title)
+        #expect(!reply.ok && reply.text.hasPrefix("step 1 refused ") && reply.text.contains(said) && t.openMenus.isEmpty, "\(reply.text)")
+    }
+    #expect(t.did.filter { $0.hasPrefix("press") } == ["press \(copy)"])
+
+    // The app says yes and shows nothing. That is not a success, not tried again, and the app stays behind.
+    t.did = []
+    t.showsMenus = { o.desktop.front == 7 }
+    let hidden = o.ask("act", "context", ref, "Copy")
+    #expect(!hidden.ok && hidden.text.hasPrefix("step 1 no_change via=ax the app said yes and no menu appeared. It may open only in front: --foreground"), "\(hidden.text)")
+    #expect(t.did == ["open \(row)"] && o.desktop.back.isEmpty)
+    let front = o.ask("act", "context", ref, "Copy", "--foreground")
+    #expect(front.text.contains("via=foreground") && front.text.contains("disrupted: the app was in front for this step, as asked, and the one before it was put back"), "\(front.text)")
+    #expect(t.did.suffix(2) == ["open \(row)", "press \(copy)"] && o.desktop.front == 1)
+    // The log says what was chosen, and not what the row says.
+    #expect(!"\(o.log.filter { $0.step == "context" })".contains("Ink"))
+}
+
 @Test func sensitiveStepsAreNeverDelivered() {
     let o = Office(), t = o.i.t
     let odd = ["Re\u{200B}send", "btn", "Delete line", "\u{F1D8}", "", "Sign in…", "Gửi", "ＳＥＮＤ"].map { t.add("AXButton", $0, id: $0 == "btn" ? "btnSubmitNow" : "") }

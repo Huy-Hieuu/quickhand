@@ -96,6 +96,16 @@ final class FakeTree: Tree {
         if takesFocus { nodes.forEach { $0.value.facts.focused = $0.key == h } }
         return .done
     }
+    /// The context menus, whether the app shows them, and which one is open.
+    var menus: [Int: Int] = [:], showsMenus = { true }, openMenus = Set<Int>()
+    func openMenu(_ h: Int, limit: Int) -> Opening<Int> {
+        guard let menu = menus[h] else { return Opening(.refused("it has no context menu")) }
+        did.append("open \(h)")
+        guard showsMenus() else { return Opening(answer) }
+        openMenus.insert(menu)
+        return Opening(answer, menu: menu, seen: true)
+    }
+    func closeMenu(_ menu: Int) -> Bool { did.append("close \(menu)"); openMenus.remove(menu); return true }
     func scroll(_ h: Int, _ direction: String, _ pages: Int) -> Delivery { did.append("scroll \(h) \(direction) \(pages)"); onScroll(); return answer }
     var onScroll = {}
     func cursorToEnd(_ h: Int) -> Bool { true }

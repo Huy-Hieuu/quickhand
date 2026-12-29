@@ -127,7 +127,8 @@ The format is defined in `design.md`, D8.
 | `key <ref or window> <chord>` | A key chord delivered to that target. A target that is not a window gets the focus of its app first |
 | `scroll <ref> <direction> [pages]` | Scroll the area that holds the element, by 1 to 20 pages |
 | `attach <field> <path> [--foreground]` | Paste a file or an image by its path (R60 to R63) |
-| `menu <app> "File" "Export..."` | A menu bar item by path, without opening the menu on screen |
+| `menu <app> "File" "Export..." [--foreground]` | A menu bar item by path, without opening the menu on screen |
+| `context <ref> ["Copy"] [--foreground]` | Opens the element's context menu and chooses an item, or without a title says what is in it (R64) |
 
 Each step may end with `expect <predicate>`, and with `--limit <ms>`, at most 10,000.
 Steps are separated by the word `then`.
@@ -158,6 +159,8 @@ Over MCP it is an `act` call with this one step.
 - **R50.** The field has to be empty, so nothing a person has begun is sent.
   When nothing was sent the engine takes its text out of the field again, and says when it could not.
   After `unknown` it touches nothing.
+- **R50a.** A text written through accessibility can stand in the field before the app brings its Send button.
+  The engine looks for the button for as long as `--limit` allows, at least 1,500 ms, and writes nothing a second time.
 - **R51.** The button has to be called Send, or Send message, or a label that the person listed as `send LABEL` in `policy.txt`, and nothing about it may match another word of R33.
   Several such buttons are refused until one is named.
 - **R52.** The approval of a `send` is bound to client, app, window, field, recipient and text, and not to everything the window shows as in R36.
@@ -192,6 +195,11 @@ Over MCP it is an `act` call with this one step.
 - **R62.** Without `--foreground` the app is never brought to the front, and an app that did nothing gives `no_change` with a word about that option.
   With it the app comes to the front for this one step, the one before it is put back, and the reply says `disrupted`.
   A headless call cannot ask for it.
+- **R64.** `context` looks for the menu itself, because an app can answer "success" and show none while it is behind other windows.
+  No menu within the limit is `no_change`, with a word about `--foreground`, and it is not tried again.
+  The menu is on the screen for a moment, where the person can see it, and it is closed whenever nothing was chosen.
+  The gate of R33 looks at the item like at one of the menu bar, before the menu opens and again at the item that is there.
+  The log holds the title of the item and not the text of the element.
 - **R63.** `attach` is sensitive (class `file`), because some apps upload what is pasted without a further button.
   `send --file` needs one approval for the file and the message together, and a grant covers files only when it was made with `--files`, which the sheet says.
   The text that goes with the file is what proves the send (R48), so there always is one.
@@ -233,7 +241,7 @@ Over MCP it is an `act` call with this one step.
 - **R26a.** An action never moves to another element.
   A ref that is dead, changed or ambiguous is `stale`, an expired approval is void, and the caller has to name the target again.
 - **R27.** The foreground route is used only when the step carries `--foreground`, and never as an automatic fallback.
-  Only `attach` can ask for it.
+  Only `attach`, `menu` and `context` can ask for it.
 - **R28.** Before and after every step the engine records whether the target app is the active one, and whose ordinary window is on top.
   The first version named the front app, its key window and the pointer.
   Asking the front app for its key window would touch an app outside the scope, so only the target app and the system's window list are asked.
@@ -277,7 +285,7 @@ They are refused, or end as `no_change` or `unverified`, and the engine does not
 |---|---|---|
 | Key and pointer events to some Chromium, Electron and Catalyst windows | They ignore events from the public call | Source of cua-driver and Peekaboo, to be measured by X4 |
 | Keys to a window that is not the app's main window | Events posted to a process go to its main window | Source of faster-mac-use, R29 |
-| Opening a menu or popup on screen | It can take key focus from the person's window | Source of cua-driver |
+| Opening a popup on screen | It can take key focus from the person's window. A context menu can too, so only `context` opens one | Source of cua-driver |
 | Choosing in a popup of a native app | Its choices are in the tree only while its menu is open, and its value cannot be written | Seen on F1, macOS 26.4. `set` and `press` answer `refused` |
 | A press that opens a modal alert | The app answers the press only when the alert closes, so the step ends as `unverified` after 3 s | Expected from how the call works, not measured |
 | Chromium and Electron apps whose tree is still switched off | They build it only when asked, and the engine does not ask yet | Source of cua-driver. F3 switches its own tree on |

@@ -99,7 +99,7 @@ class Fixture: NSObject {
 }
 
 /// F1. A form of about 80 elements. Send enables only when Amount changes inside a real key event (trap 1).
-final class FormFixture: Fixture, NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate {
+final class FormFixture: Fixture, NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate {
     static let currencies = ["EUR", "USD", "JPY"]
     private var fields: [NSTextField] = []
     private var checks: [NSButton] = []
@@ -147,6 +147,10 @@ final class FormFixture: Fixture, NSTextFieldDelegate, NSTableViewDataSource, NS
         table.delegate = self
         table.rowHeight = 20
         table.setAccessibilityLabel("Lines")
+        let menu = NSMenu(title: "Lines")
+        menu.addItem(withTitle: "Mark", action: #selector(mark), keyEquivalent: "").target = self
+        menu.delegate = self
+        table.menu = menu
         let scroll = NSScrollView(frame: NSRect(x: 20, y: 84, width: 520, height: 330))
         scroll.documentView = table
         add(scroll, "lines")
@@ -222,6 +226,10 @@ final class FormFixture: Fixture, NSTextFieldDelegate, NSTableViewDataSource, NS
     @objc private func pressed(_ button: NSButton) { Log.write("action", ["target": button.title]) }
     @objc private func checked(_ button: NSButton) { Log.write("value", ["target": button.title, "value": button.state == .on ? "on" : "off"]) }
     @objc private func picked() { Log.write("value", ["target": "Currency", "value": popup.titleOfSelectedItem ?? ""]) }
+
+    @objc private func mark() { Log.write("menu", ["target": "Mark"]) }
+    func menuWillOpen(_ menu: NSMenu) { Log.write("menu_open") }
+    func menuDidClose(_ menu: NSMenu) { Log.write("menu_close") }
 
     @objc private func openSheet() {
         let sheet = FixtureWindow(title: "Details", size: NSSize(width: 320, height: 120))

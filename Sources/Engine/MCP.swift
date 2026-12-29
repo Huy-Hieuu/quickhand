@@ -64,7 +64,7 @@ public final class MCP {
             tool("find", "The best matches for a text, as the same lines.", ["text": text, "app": app, "window": window, "role": text], ["text", "app"]),
             tool("act", """
             Up to 16 steps in order, up to the first that is not ok. Replies with a verdict per step and what changed. A step is a list of words:
-            ["press",REF] ["set",REF,VALUE] (on/off for a box) ["select",REF] ["type",REF,TEXT] ["key",REF,"cmd+a"] ["scroll",REF,"down","2"] ["attach",REF,PATH] ["menu",APP,"File","Export..."]
+            ["press",REF] ["set",REF,VALUE] (on/off for a box) ["select",REF] ["type",REF,TEXT] ["key",REF,"cmd+a"] ["scroll",REF,"down","2"] ["attach",REF,PATH] ["menu",APP,"File","Export..."] ["context",REF,"Copy"] (its context menu, without a title the list)
             It may go on with "expect" and: REF,"enabled"|"disabled"|"gone" or REF,"value",TEXT or REF,"value~",PART or "exists",TEXT or "window",TITLE
             and with "--limit",MS. If a web field ignores typed text: ["type",REF,TEXT,"--via","event"].
             Or alone: ["send",FIELD,TEXT,"to",REF of the name above the chat] (+"--file",PATH). It answers sent, not_sent or unknown. Never repeat an unknown one.

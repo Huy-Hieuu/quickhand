@@ -1,4 +1,5 @@
 import ApplicationServices
+import Foundation
 
 /// Rung 1: accessibility actions and attribute writes (R26). No event is posted and no app is activated.
 extension AXTree {
@@ -70,6 +71,73 @@ extension AXTree {
             at = parent as! AXUIElement
         }
         return .refused("nothing around it can scroll \(direction)")
+    }
+
+    /// The answer of the app to one call that may take as long as the menu is open.
+    private final class Answer: @unchecked Sendable {
+        private let lock = NSLock()
+        private var error: AXError?
+        var now: AXError? { get { lock.withLock { error } } set { lock.withLock { error = newValue } } }
+    }
+    private final class Menu { var element: AXUIElement? }
+
+    /// The answer alone proves nothing: some apps say success and show no menu while they are behind other windows, and others only answer when the menu closes.
+    /// So the call runs on a thread of its own, and the menu itself is looked for.
+    public func openMenu(_ handle: AXUIElement, limit: Int) -> Opening<AXUIElement> {
+        var names: CFArray?, pid = pid_t(), made: AXObserver?
+        guard meter.trip({ AXUIElementCopyActionNames(handle, &names) }) == .success, (names as? [String])?.contains(kAXShowMenuAction) == true, AXUIElementGetPid(handle, &pid) == .success else {
+            return Opening(.refused("it has no context menu"))
+        }
+        let opened = Menu(), before = popups(pid), answer = Answer()
+        let callback: AXObserverCallback = { _, element, _, menu in Unmanaged<Menu>.fromOpaque(menu!).takeUnretainedValue().element = element }
+        if AXObserverCreate(pid, callback, &made) == .success, let made {
+            _ = meter.trip { AXObserverAddNotification(made, AXUIElementCreateApplication(pid), kAXMenuOpenedNotification as CFString, Unmanaged.passUnretained(opened).toOpaque()) }
+            CFRunLoopAddSource(CFRunLoopGetCurrent(), AXObserverGetRunLoopSource(made), .defaultMode)
+        }
+        defer { if let made { CFRunLoopRemoveSource(CFRunLoopGetCurrent(), AXObserverGetRunLoopSource(made), .defaultMode) } }
+        nonisolated(unsafe) let element = handle
+        Thread.detachNewThread { answer.now = AXUIElementPerformAction(element, kAXShowMenuAction as CFString) }
+        let start = DispatchTime.now().uptimeNanoseconds, end = start + UInt64(limit) * 1_000_000
+        return withExtendedLifetime(opened) {
+            while true {
+                // Returns at once when there is no source to wait for.
+                if CFRunLoopRunInMode(.defaultMode, 0.02, true) == .finished { usleep(20_000) }
+                let said = answer.now.map(delivery)
+                if case .refused? = said { return Opening(said!) }
+                let seen = !popups(pid).subtracting(before).isEmpty
+                if let menu = opened.element ?? (seen ? menu(around: handle, pid) : nil), !children(menu, role: "AXMenu").shown.isEmpty { return Opening(said ?? .done, menu: menu, seen: true) }
+                // A call without an answer can still open a menu, so it is waited for as long as it may take.
+                let now = DispatchTime.now().uptimeNanoseconds
+                if now >= end, said != nil || now >= end + UInt64(Budget().seconds * 1e9) { return Opening(said ?? .unknown, seen: seen) }
+            }
+        }
+    }
+
+    public func closeMenu(_ menu: AXUIElement) -> Bool {
+        var pid = pid_t()
+        guard AXUIElementGetPid(menu, &pid) == .success else { return true }
+        _ = meter.trip { AXUIElementPerformAction(menu, kAXCancelAction as CFString) }
+        for _ in 0..<25 { if popups(pid).isEmpty { return true }; usleep(20_000) }
+        return false
+    }
+
+    /// The menus an app has on the screen, by their window numbers.
+    private func popups(_ pid: pid_t) -> Set<Int> {
+        let windows = meter.clock(\.system) { CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? [] }
+        return Set(windows.compactMap { window in
+            guard window[kCGWindowLayer as String] as? Int == Int(CGWindowLevelForKey(.popUpMenuWindow)), window[kCGWindowOwnerPID as String] as? pid_t == pid else { return nil }
+            return window[kCGWindowNumber as String] as? Int
+        })
+    }
+
+    /// An open menu is a child of the element, of something around it, or of the app.
+    private func menu(around handle: AXUIElement, _ pid: pid_t) -> AXUIElement? {
+        var places = [handle]
+        while places.count < 20, let parent = attribute(places.last!, kAXParentAttribute), CFGetTypeID(parent) == AXUIElementGetTypeID() { places.append(parent as! AXUIElement) }
+        for place in places + [AXUIElementCreateApplication(pid)] {
+            if let menu = children(place, role: "").shown.first(where: { attribute($0, kAXRoleAttribute) as? String == kAXMenuRole }) { return menu }
+        }
+        return nil
     }
 
     private func settable(_ handle: AXUIElement, _ name: String) -> Bool {

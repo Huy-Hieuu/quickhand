@@ -67,6 +67,13 @@ public struct Policy {
         if facts.subrole == "AXSecureTextField" { return "secure" }
         // Some apps upload what is pasted, without a further button.
         if step.verb == .attach { return "file" }
+        // What is chosen counts and not what the menu belongs to: opening it changes nothing.
+        if step.verb == .context {
+            guard let title = step.path.first else { return nil }
+            var item = Facts(role: "AXMenuItem")
+            item.title = title
+            return sensitive(menu: step.path, item)
+        }
         // It shows more and changes nothing, and most lists have no label.
         if step.verb == .scroll { return nil }
         if step.verb == .key, let why = step.chord!.sensitive(on: line.kind) { return why }
