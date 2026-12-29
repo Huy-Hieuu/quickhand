@@ -18,12 +18,14 @@ quickhand act menu APP "File" "Export..."          a menu item, without opening 
   and: --limit MS, how long that may take, 1500 when not said
 quickhand wait PREDICATE [--app NAME] [--limit MS]  until it holds: the words after expect, 5000 ms when not said
 quickhand look REF | --app NAME --out FILE         an image, for what the text does not say. It writes a new file
+quickhand approve ID                               shows the Touch ID sheet for one step that waits for a person
 quickhand doctor                                   which permissions the engine has, and what to switch on
 quickhand mcp                                      the same for an MCP client, over stdin and stdout
 quickhand serve | stop                             the engine process, started by itself when needed
 NAME is an app name, a bundle id or a pid. TITLE may also be the window's ref.
 An app can only be operated when policy.txt in the engine's directory has a line: allow BUNDLE_ID
-Sending, deleting, paying, unlabeled buttons, password fields, return and unknown shortcuts are refused, and nothing turns them on yet.
+Sending, deleting, paying, unlabeled buttons, password fields, return and unknown shortcuts are refused.
+With a line `sensitive touchid` in policy.txt each of them waits for a finger instead: approve ID, then the same step again.
 QUICKHAND_CLIENT names the caller, so two agents do not share what "the last look" means.
 """
 

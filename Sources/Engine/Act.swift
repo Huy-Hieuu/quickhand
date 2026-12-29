@@ -82,7 +82,7 @@ extension Session {
             func gated() throws -> Target<T.Handle> {
                 let target = try check(step, &record)
                 guard let risk = target.risk else { return target }
-                guard let approvals else { throw off(risk.what, risk.would) }
+                guard let approvals = try asking() else { throw off(risk.what, risk.would) }
                 if let approved {
                     guard claim(step, target, content: approved.content) == approved else { throw Stopped(verdict: .stale, reason: "it changed after it was approved, nothing was delivered") }
                     return target
@@ -117,7 +117,7 @@ extension Session {
             if case .nothing = target.route, step.expect == nil { try log("ok"); return (.ok, "ok, it was so already and nothing was delivered") }
             // Before anything reaches the app, and giving an element the focus is something.
             try log("run")
-            approvals?.void(app.pid)
+            approvals.void(app.pid)
 
             let front = (is: desktop.isFront(app), top: desktop.top())
             /// Whether the step put the app in front of the person, and what was done about it (R28).
@@ -265,7 +265,7 @@ extension Session {
 
     /// Ends a sensitive step that no one could approve: all of them while that is off, and those the sheet could not show whole.
     private func approvable(_ risk: (what: String, would: String), _ shown: [String]) throws {
-        if approvals == nil { throw off(risk.what, risk.would) }
+        if try asking() == nil { throw off(risk.what, risk.would) }
         if shown.contains(where: { $0.unicodeScalars.count > Line.limit }) {
             throw Stopped(verdict: .refused, reason: "class=\(risk.what)\nwould \(risk.would), and that is too long for a person to see it whole before approving")
         }

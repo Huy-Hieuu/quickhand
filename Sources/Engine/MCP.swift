@@ -67,7 +67,7 @@ public final class MCP {
             ["press",REF] ["set",REF,VALUE] (on/off for a box) ["select",REF] ["type",REF,TEXT] ["key",REF,"cmd+a"] ["scroll",REF,"down","2"] ["menu",APP,"File","Export..."]
             It may go on with "expect" and: REF,"enabled"|"disabled"|"gone" or REF,"value",TEXT or REF,"value~",PART or "exists",TEXT or "window",TITLE
             and with "--limit",MS. If a web field ignores typed text: ["type",REF,TEXT,"--via","event"].
-            Sensitive steps (send, delete, pay, passwords, return) are refused. After failed or unverified, see the window before you repeat anything.
+            Sensitive steps (send, delete, pay, passwords, return) are refused or need a person's finger. After failed or unverified, see the window before you repeat anything.
             """, ["steps": ["type": "array", "minItems": 1, "maxItems": 16, "items": ["type": "array", "items": text]]], ["steps"], reads: false),
             tool("wait", "Until something holds, then what changed. for: the words after \"expect\" in act.",
                  ["for": ["type": "array", "items": text], "app": app, "window": window, "limit_ms": ["type": "integer", "maximum": 10000]], ["for"]),

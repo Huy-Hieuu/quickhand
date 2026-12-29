@@ -119,7 +119,7 @@ class Engine(unittest.TestCase):
         self.assertEqual(os.stat(self.app + "/Contents/MacOS/quickhand").st_ino, before)
 
     def test_nothing_that_ships_can_approve(self):
-        """The finger of the tests is in the test target only, and sensitive actions are off in what ships."""
+        """The finger of the tests is in the test target only, and sensitive actions are off until the policy lets them ask."""
         def has(path, name):
             with open(path, "rb") as f: return name in f.read()
         shipped = self.app + "/Contents/MacOS/quickhand"
@@ -130,6 +130,13 @@ class Engine(unittest.TestCase):
         self.serve()
         r = self.run_client("approve", "00000000")
         self.assertEqual((r.returncode, r.stderr), (1, "refused sensitive actions are off, so there is nothing to approve\n"))
+        self.assertIn("sensitive actions: off", self.run_client("doctor").stdout)
+        # Switched on, an approval still needs a step that waits, and none does. Nothing here can raise a sheet.
+        with open(self.dir + "/policy.txt", "w") as f: f.write("sensitive touchid\n")
+        self.assertNotIn("sensitive actions: off", self.run_client("doctor").stdout)
+        r = self.run_client("approve", "00000000")
+        self.assertEqual(r.returncode, 1)
+        self.assertRegex(r.stderr, "^(no_permission|screen_locked|not_found) ")
 
     def test_look_leaves_no_file_behind(self):
         """Without the permission or a window there is no image, and then no empty file either. A file that exists is never written over."""

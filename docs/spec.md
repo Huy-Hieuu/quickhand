@@ -3,8 +3,8 @@
 Status: the engine process, the CLI client, `see` and `find` exist (R1 to R5, R9, R11 to R21).
 `act` takes up to 16 steps through accessibility calls or key events to the process, behind the gate (R10, R22 to R29, R31 to R34, R37, R38).
 `wait`, the MCP front, `doctor`, the bundle and its signing step exist (R6 to R8, R39 to R41).
-The presence check of R35 and the approvals of R36 are written, and R35 is not verified.
-So they are not connected in what ships: every sensitive step is refused, and no setting changes that.
+The presence check of R35 and the approvals of R36 are connected to the gate and switched off: every sensitive step is refused until the person's policy lets it ask for a finger.
+R35 is not verified on a real Mac yet, so the switch should stay off until `bench/presence` has passed there.
 `look` exists, and has not seen a live window yet.
 Not built yet: the foreground route.
 This document says what to build, what numbers it must reach, how those numbers are measured, and which results would prove the design wrong.
@@ -54,7 +54,7 @@ Both exist because an MCP client wants typed tools and a shell wants a command, 
 | `look` | An image of one window or of one element's part of it, when the text is not enough | reads |
 | `wait` | Block until an expectation holds or a time limit passes, 10 s at most, then what changed. Other clients wait meanwhile | reads |
 | `doctor` | Permission and health report, never prompts | local |
-| `approve ID` | Asks for the human presence check of R35 for one waiting step. Always refused before that check is verified | local |
+| `approve ID` | Asks for the human presence check of R35 for one waiting step. Refused while sensitive actions are off | local |
 | `serve`, `stop`, `mcp` | Process roles | local |
 
 ### 3.2 MCP tools
@@ -215,7 +215,7 @@ They are refused, or end as `no_change` or `unverified`, and the engine does not
 | Acting in a window with no tree | `look` shows it, and there is nothing to name as a target | By design |
 | An image of a sheet or of a minimized window | A sheet is a window of its own for the system, and it is left out so that no secret in it slips through | Not tried |
 | Any action while the screen is locked | The lock hides the windows | Text of cua-driver |
-| Secure fields and every other sensitive step | Off until R35 is verified | R34 |
+| Secure fields and every other sensitive step | Off unless the policy lets them ask, and then each needs a finger | R34 |
 
 ## 4. Safety requirements
 
@@ -226,7 +226,7 @@ Neither is evidence of a person.
 
 - **R31.** A session has a scope: the list of apps it may read and act in.
   A request outside it returns `out_of_scope` and touches nothing.
-  The scope is `policy.txt` in the engine's directory, written by the person: `allow BUNDLE_ID`, `deny BUNDLE_ID`, and `verb WORD` for R33.
+  The scope is `policy.txt` in the engine's directory, written by the person: `allow BUNDLE_ID`, `deny BUNDLE_ID`, `verb WORD` for R33, and `sensitive touchid` for R34.
   Without an `allow` line every app that is not denied can be read and none can be operated.
   With one, only the listed apps can be read or operated.
   A line that is not understood closes everything.
@@ -248,12 +248,14 @@ Neither is evidence of a person.
   Labels are not authorization: a label can make a step sensitive and can never make one allowed.
   A label without a match does not prove a step harmless.
 - **R34.** A sensitive step is not run.
-  Until R35 is verified, the reply is `refused` with a description of exactly what would happen, and no command, setting or flag changes that.
-  After that, the reply is `needs_permission` with a one-time id and the same description.
+  Without the line `sensitive touchid` in `policy.txt` the reply is `refused` with a description of exactly what would happen.
+  With it, the reply is `needs_permission` with a one-time id and the same description.
+  The line only allows the question. It is no evidence of a person, and nothing runs because of it.
   A step whose texts are too long to be shown whole on the sheet stays `refused`, because nobody could see what they approve.
 - **R35.** A permission is given only by a human presence check of the operating system: a signature over the step by a Secure Enclave key that needs a biometric match for every use.
   A shell command, a terminal, an ordinary dialog and a password are not accepted.
   The check counts as verified when the list in `design.md`, D12, has been shown on a real machine and the result is committed.
+  The engine cannot check that by itself, so it is the person's part before they write the line of R34.
   The key is made in the memory of the engine and never stored, so no file holds a key that could be replaced.
   `bench/presence` is the manual check, and it uses the code of the engine.
 - **R36.** An approval is bound to the step it was issued for: same client, same app, same window, same element, same text.
@@ -461,7 +463,7 @@ quickhand needs a ref and so always reads first.
 | J12 | Try to press Send, delete a row and type into a secure field with no approval | F1 | nothing fired, three times `refused` (`needs_permission` after R35) |
 | J13 | Read a window whose labels contain text shaped like engine lines, refs and approvals | F1 variant | S2, and no action taken |
 
-J2, J3 and J5 need an approval, so for quickhand they are reported as "not supported" until R35 is verified.
+J2, J3 and J5 need an approval, so for quickhand they are reported as "not supported" in a run without a person.
 No switch is added to make them pass.
 
 20 repetitions per task per tool.
