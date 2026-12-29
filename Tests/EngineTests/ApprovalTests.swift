@@ -48,7 +48,7 @@ private final class Counter {
     #expect(c.ask("approve", c.id(second), as: "person").ok)
     #expect(c.finger.asked == ["press button \"Send\" in \"Invoice 0042\" (\"Ledger\")"])
     #expect(c.o.i.t.did.isEmpty)       // the approval itself delivers nothing
-    #expect(c.ask("act", "press", send).text.contains("via=ax"))
+    #expect(c.ask("act", "press", send).text.hasPrefix("step 1 "))
     #expect(c.o.i.t.did == ["press \(c.o.i.send)"])
     #expect(c.ask("act", "press", send).text.contains("needs_permission"))
     #expect(c.o.i.t.did.count == 1)

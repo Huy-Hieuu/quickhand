@@ -31,7 +31,7 @@ final class Office {
     let o = Office(), amount = o.ref("Amount")
     let reply = o.ask("act", "set", amount, "12.50")
     #expect(reply.ok)
-    #expect(stable(reply.text) == "step 1 ok via=ax\n~ \(amount) field \"Amount\" =\"12.50\"\n(1 changed, 0 added, 0 removed, 10 elements, 238 rows not shown)")
+    #expect(stable(reply.text) == "step 1 ok\n~ \(amount) field \"Amount\" =\"12.50\"")
     #expect(o.i.t.did == ["write \(o.i.amount)"])
     // The reply was the look at it, so nothing is new now, and the same step again does nothing.
     #expect(o.ask("see", "--app", "ledger").text.hasPrefix("(no change"))
@@ -42,7 +42,7 @@ final class Office {
 @Test func pressSaysWhatItSaw() {
     let o = Office(), ref = o.ref("Details")
     // Nothing visible: not a success, and not tried again.
-    #expect(o.ask("act", "press", ref).text.hasPrefix("step 1 no_change via=ax the app took it, and no effect is seen in or outside this window\n(no change"))
+    #expect(o.ask("act", "press", ref).text.hasPrefix("step 1 no_change the app took it, and no effect is seen in or outside this window\n(no change"))
     // A focus that moved is no effect.
     o.i.t.onPress[o.details] = { [i = o.i] in i.t.nodes[i.amount]!.facts.focused = true }
     #expect(o.ask("act", "press", ref).text.hasPrefix("step 1 no_change"))
@@ -52,7 +52,7 @@ final class Office {
     let extra = o.i.t.add("AXWindow", "Second", [])
     o.i.t.onPress[o.details] = { [o] in o.desktop.open[7]!.append(extra) }
     let second = o.ask("act", "press", ref)
-    #expect(second.ok && second.text.hasPrefix("step 1 ok via=ax outside this window: a new window opened\n+ ") && second.text.hasSuffix("window \"Second\""), "\(second.text)")
+    #expect(second.ok && second.text.hasPrefix("step 1 ok outside this window: a new window opened\n+ ") && second.text.hasSuffix("window \"Second\""), "\(second.text)")
     o.i.t.onPress[o.details] = { [i = o.i] in i.t.nodes[i.window] = nil }
     let gone = o.ask("act", "press", ref)
     #expect(gone.ok && gone.text.hasSuffix("- \"Invoice 0042\" is gone"))
@@ -70,18 +70,18 @@ final class Office {
         o.i.t.onPress[o.details] = effect
         return o.ask("act", "press", ref)
     }
-    #expect(press { d.screen[4] = (7, true) }.text == "step 1 ok via=ax outside this window: the app opened a sheet or panel")
+    #expect(press { d.screen[4] = (7, true) }.text == "step 1 ok outside this window: the app opened a sheet or panel")
     // The name of an app is only said when that app may be read.
-    #expect(press { d.screen[4] = (9, true) }.text == "step 1 ok via=ax outside this window: another app opened a window right after")
+    #expect(press { d.screen[4] = (9, true) }.text == "step 1 ok outside this window: another app opened a window right after")
     o.policy += "\nallow org.example.browser"
-    #expect(press { d.screen[4] = (9, true) }.text == "step 1 ok via=ax outside this window: \"Browser\" opened a window right after")
+    #expect(press { d.screen[4] = (9, true) }.text == "step 1 ok outside this window: \"Browser\" opened a window right after")
     // A window that was there and only came to the front, or one that is not shown, is no effect.
     #expect(press { d.screen[3] = (9, true) }.text.hasPrefix("step 1 no_change"))
     #expect(press { d.screen[4] = (9, false) }.text.hasPrefix("step 1 no_change"))
     // Both: the change in the window speaks for itself.
     let both = press { d.screen[4] = (7, true); o.i.t.nodes[o.i.amount]!.value = .text("5") }
-    #expect(both.ok && both.text.hasPrefix("step 1 ok via=ax\n~ "), "\(both.text)")
-    #expect(press { d.open[7] = [o.i.window]; o.i.t.nodes[other] = nil }.text == "step 1 ok via=ax outside this window: another window of the app closed")
+    #expect(both.ok && both.text.hasPrefix("step 1 ok\n~ "), "\(both.text)")
+    #expect(press { d.open[7] = [o.i.window]; o.i.t.nodes[other] = nil }.text == "step 1 ok outside this window: another window of the app closed")
 }
 
 /// Windows open later than the app falls quiet.
@@ -122,7 +122,7 @@ final class Office {
     t.menus[row] = menu
     #expect(o.ask("act", "context", o.ref("Amount")).text == "step 1 refused it has no context menu")
 
-    #expect(o.ask("act", "context", ref).text == "step 1 ok via=ax its menu has: \"Copy\", \"Delete\" disabled, \"Archive\", \"More\"")
+    #expect(o.ask("act", "context", ref).text == "step 1 ok its menu has: \"Copy\", \"Delete\" disabled, \"Archive\", \"More\"")
     #expect(t.did == ["open \(row)", "close \(menu)"])
     t.onPress[copy] = { [i = o.i] in t.openMenus = []; t.nodes[i.amount]!.value = .text("Ink") }
     let chosen = o.ask("act", "context", ref, "copy")
@@ -138,7 +138,7 @@ final class Office {
     t.did = []
     t.showsMenus = { o.desktop.front == 7 }
     let hidden = o.ask("act", "context", ref, "Copy")
-    #expect(!hidden.ok && hidden.text.hasPrefix("step 1 no_change via=ax the app said yes and no menu appeared. It may open only in front: --foreground"), "\(hidden.text)")
+    #expect(!hidden.ok && hidden.text.hasPrefix("step 1 no_change the app said yes and no menu appeared. It may open only in front: --foreground"), "\(hidden.text)")
     #expect(t.did == ["open \(row)"] && o.desktop.back.isEmpty)
     let front = o.ask("act", "context", ref, "Copy", "--foreground")
     #expect(front.text.contains("via=foreground") && front.text.contains("disrupted: the app was in front for this step, as asked, and the one before it was put back"), "\(front.text)")
@@ -203,11 +203,11 @@ final class Office {
 @Test func anUnclearDeliveryIsNotRepeated() {
     let o = Office(), amount = o.ref("Amount")
     o.i.t.answer = .unknown
-    #expect(o.ask("act", "set", amount, "5").text.hasPrefix("step 1 unverified via=ax the app did not answer in time, the step may have happened\n~ "))
+    #expect(o.ask("act", "set", amount, "5").text.hasPrefix("step 1 unverified the app did not answer in time, the step may have happened\n~ "))
     #expect(o.i.t.did.count == 1)
     o.i.t.answer = .done
     o.i.t.onWrite = { [t = o.i.t] h, _ in t.nodes[h]!.value = .text("0") }
-    #expect(o.ask("act", "set", amount, "6").text.hasPrefix("step 1 failed via=ax it holds another value now"))
+    #expect(o.ask("act", "set", amount, "6").text.hasPrefix("step 1 failed it holds another value now"))
     o.i.t.onWrite = { _, _ in }
     #expect(o.ask("act", "set", amount, "6").text.hasPrefix("step 1 no_change"))
     #expect(o.i.t.did.count == 3)

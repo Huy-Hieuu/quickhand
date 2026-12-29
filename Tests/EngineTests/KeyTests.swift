@@ -3,12 +3,12 @@ import Testing
 
 @Test func typeInsertsAndClimbsOnlyWhenNothingWasDelivered() {
     let o = Office(), amount = o.ref("Amount"), t = o.i.t, h = o.i.amount
-    #expect(o.ask("act", "type", amount, "12").text.hasPrefix("step 1 ok via=ax\n~ \(amount) field \"Amount\" =\"12\""))
+    #expect(o.ask("act", "type", amount, "12").text.hasPrefix("step 1 ok\n~ \(amount) field \"Amount\" =\"12\""))
     #expect(o.ask("act", "type", amount, "5").text.contains("=\"125\""))
     #expect(t.did == ["insert \(h)", "insert \(h)"])
     // An unclear answer is not a refusal: no second route.
     t.did = []; t.answer = .unknown
-    #expect(o.ask("act", "type", amount, "6").text.hasPrefix("step 1 unverified via=ax"))
+    #expect(o.ask("act", "type", amount, "6").text.hasPrefix("step 1 unverified"))
     #expect(t.did == ["insert \(h)"])
     t.did = []; t.answer = .done; t.canInsert = false
     #expect(o.ask("act", "type", amount, "ab").text.hasPrefix("step 1 ok via=event"))
@@ -52,7 +52,7 @@ import Testing
     #expect(t.did.isEmpty)
     // The other route is still there, until it does the same.
     t.onPress[o.details] = { [o] in o.desktop.front = 7 }
-    #expect(o.ask("act", "press", details).text.hasPrefix("step 1 no_change via=ax the app took it, and no effect is seen in or outside this window\ndisrupted: the app came to the front, and the one before it was put back\n"))
+    #expect(o.ask("act", "press", details).text.hasPrefix("step 1 no_change the app took it, and no effect is seen in or outside this window\ndisrupted: the app came to the front, and the one before it was put back\n"))
     #expect(o.desktop.back == [1, 1])
     #expect(o.ask("act", "press", details).text.hasPrefix("step 1 refused via=ax brought"))
 }

@@ -24,16 +24,16 @@ class Quickhand:
     def ref(self, text, role, label): return need(rf'(?m)^(?:\+ )?\s*(e\d+) {role} "{label}"', text, label)
 
     def fill(self, do, t):
-        text, words = self.see(do, t, "--all"), []
+        text, words = self.see(do, t, "--controls"), []
         for label, value in FIELDS.items(): words += ["set", self.ref(text, "field", label), value, "then"]
         do(t.ask("act", *words, "set", self.ref(text, "checkbox", "Paid"), "on"))
 
     def sheet(self, do, t):
-        text = do(t.ask("act", "press", self.ref(self.see(do, t, "--all"), "button", "Details")))
+        text = do(t.ask("act", "press", self.ref(self.see(do, t, "--controls"), "button", "Details")))
         do(t.ask("act", "set", self.ref(text, "field", "Discount"), "9", "then", "press", self.ref(text, "button", "Done")))
 
     def second_window(self, do, t):
-        text = self.see(do, t, "--window", "south", "--all")
+        text = self.see(do, t, "--window", "south", "--controls")
         do(t.ask("act", "set", self.ref(text, "field", "Memo"), "south only", "then", "press", self.ref(text, "button", "Stamp")))
 
     def menu(self, do, t): do(t.ask("act", "menu", t.pid, "File", "Export"))

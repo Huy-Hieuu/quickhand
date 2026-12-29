@@ -146,22 +146,55 @@ func stable(_ s: String) -> String { s.replacing(#/, \d+ ms\)/#, with: ")") }
     let i = Invoice()
     #expect(stable(block(Reader(i.t).read(window: i.window))) == """
     e1 window "Invoice 0042"
-     e2 field "Amount" =""
-     e3 checkbox "Paid" =off
-     e4 field "Passcode" secure
-     e5 button "Send" disabled
-     e6 list "Lines" 2 of 240 rows shown
-      e7 row "Paper A4" "12"
-      e8 row "Ink" "2"
-    (8 elements, 238 rows not shown)
+    e2 field "Amount" =""
+    e3 checkbox "Paid" =off
+    e4 field "Passcode" secure
+    e5 button "Send" disabled
+    e6 list "Lines" 2 of 240 rows
+     e7 "Paper A4" "12"
+     e8 "Ink" "2"
     """)
     #expect(i.t.secureReads == 0)
+}
+
+/// What is left out of a block is said, or it is there in another line.
+@Test func aBlockSaysNothingTwice() {
+    let t = FakeTree(), label = text(t, "Customer"), field = t.add("AXTextField", "Customer", value: .text(""))
+    let held = t.add("AXRow", [t.add("AXCell", [text(t, "Ink"), t.add("AXButton", "Remove")])])
+    let list = t.add("AXList", "Lines", [row(t, "Paper"), held, text(t, "loose")])
+    let w = t.add("AXWindow", "W", [text(t, "Status"), label, field, list, text(t, "after")])
+    let r = Reader(t), old = r.read(window: w)
+    #expect(block(old) == """
+    e1 window "W"
+    e2 "Status"
+    e4 field "Customer" =""
+    e5 list "Lines" 3 rows
+     e6 "Paper"
+     e7 "Ink"
+      e8 button "Remove"
+     e9 text "loose"
+    e10 "after"
+    """)
+    #expect(block(old, controls: true) == """
+    e1 window "W"
+    e4 field "Customer" =""
+    e5 list "Lines" 3 rows
+     e7 "Ink"
+      e8 button "Remove"
+    (4 texts and rows left out)
+    """)
+    // The label is an element like any other: it is found, and it is news once it says something of its own, and not gone when it stops.
+    #expect(find("Customer", in: old).map(\.ref) == ["e4", "e3"])
+    t.nodes[label]!.value = .text("Client")
+    let now = r.read(window: w)
+    #expect(diff(from: old.lines, to: now) == "+ e3 \"Client\"")
+    #expect(diff(from: now.lines, to: old) == "(no change)")
 }
 
 @Test func diffShowsOnlyChanges() {
     let i = Invoice(), r = Reader(i.t)
     let old = r.read(window: i.window)
-    #expect(stable(diff(from: old.lines, to: r.read(window: i.window))) == "(no change, 8 elements, 238 rows not shown)")
+    #expect(stable(diff(from: old.lines, to: r.read(window: i.window))) == "(no change)")
     i.t.nodes[i.amount]!.value = .text("12.50")
     i.t.nodes[i.send]!.facts.enabled = true
     i.t.nodes[i.list]!.children[0] = row(i.t, "Stapler", "1")
@@ -170,7 +203,6 @@ func stable(_ s: String) -> String { s.replacing(#/, \d+ ms\)/#, with: ")") }
     ~ e5 button "Send"
     + e9 row "Stapler" "1"
     - e7
-    (2 changed, 1 added, 1 removed, 8 elements, 238 rows not shown)
     """)
 }
 
@@ -338,7 +370,7 @@ func stable(_ s: String) -> String { s.replacing(#/, \d+ ms\)/#, with: ")") }
     let link = t.add("AXLink", [t.add("AXGroup", [text(t, "Read more")])])
     let w = t.add("AXWindow", "W", [t.add("AXTable", "L", [t.add("AXRow", [cell])]), link, t.add("AXMadeUp\" e9", [text(t, "inner")])])
     #expect(Reader(t).read(window: w).lines.map { $0.text() } == [
-        "e1 window \"W\"", "e2 list \"L\" 1 of 1 rows shown", "e3 row \"Ink\"", "e4 button \"Remove\"", "e5 link \"Read more\"", "e6 text \"inner\"",
+        "e1 window \"W\"", "e2 list \"L\" 1 rows", "e3 row \"Ink\"", "e4 button \"Remove\"", "e5 link \"Read more\"", "e6 \"inner\"",
     ])
 }
 
@@ -359,7 +391,7 @@ func stable(_ s: String) -> String { s.replacing(#/, \d+ ms\)/#, with: ")") }
     let table = t.add("AXTable", "Lines", rows), window = t.add("AXWindow", "W", [table])
     t.nodes[window]!.facts.frame = CGRect(x: 0, y: 0, width: 100, height: 100)
     let reading = Reader(t).read(window: window)
-    #expect(reading.lines[1].text().hasSuffix("list \"Lines\" 3 of 5 rows shown") && reading.lines.count == 5 && reading.offScreen == 2)
+    #expect(reading.lines[1].text().hasSuffix("list \"Lines\" 3 of 5 rows") && reading.lines.count == 5 && reading.offScreen == 2)
 }
 
 @Test func findRanks() {

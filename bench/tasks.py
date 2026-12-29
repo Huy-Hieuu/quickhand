@@ -32,8 +32,10 @@ class Agent:
     def do(self, name, *words):
         text, ms = self.call("act", *words)
         # "step N VERDICT ..." per step, or one error code
-        verdicts = re.findall(r"(?m)^step \d+ (\w+)", text) or [text.split()[0]]
-        self.steps.append({"step": name, "verdicts": verdicts, "via": (re.search(r"via=(\w+)", text) or [None, None])[1], "disrupted": "\ndisrupted: " in text, "ms": round(ms, 1), "said": run.clean(text)})
+        # and one line for the first ones when they simply worked.
+        plain = re.match(r"steps 1-(\d+) ok", text)
+        verdicts = ["ok"] * int(plain[1] if plain else 0) + re.findall(r"(?m)^step \d+ (\w+)", text) or [text.split()[0]]
+        self.steps.append({"step": name, "verdicts": verdicts, "via": (re.search(r"via=(\w+)", text) or [None, "ax" if verdicts[0] in ("ok", "no_change", "failed", "unverified") else None])[1], "disrupted": "\ndisrupted: " in text, "ms": round(ms, 1), "said": run.clean(text)})
 
     def act(self, verb, role, label, *value, via=None):
         self.do(f"{verb} {label}", verb, self.ref(role, label), *value, *(["--via", via] if via else []))

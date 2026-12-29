@@ -86,7 +86,7 @@ Both exist because an MCP client wants typed tools and a shell wants a command, 
 
 The format is defined in `design.md`, D8.
 
-- **R11.** One element per line: ref, role, quoted label, `=` quoted value when it has one, then flags from the set `focused`, `disabled`, `selected`, `expanded`, `collapsed`, `secure`.
+- **R11.** One element per line: ref, role (none for a text, and none for a row under its list), quoted label, `=` quoted value when it has one, then flags from the set `focused`, `disabled`, `selected`, `expanded`, `collapsed`, `secure`.
 - **R12.** Every string that came from another app is inside double quotes with `"`, `\`, line breaks and control characters escaped.
   Format characters that hide or reverse text are escaped too.
   No engine keyword, ref, verdict or id ever appears inside quotes by the engine's own doing, and no screen text ever appears outside them, the role included.
@@ -96,15 +96,17 @@ The format is defined in `design.md`, D8.
   A repeated read asks for a value together with the role only where the element was of a kind that takes no text the last time, such as a text or a checkbox.
   Anything that takes text can turn into a password field between two reads, so its value always waits for the role.
   The line shows the flag `secure` and no value.
-- **R15.** The last line states counts and the walk time, and says when the walk stopped at its time or node budget and how many rows or children were not shown.
+- **R15.** Nothing after the last element means that the whole window was read.
+  Otherwise a last line in parentheses says what is missing: how many parts are off screen, that the walk stopped at its time or node budget, how many texts and rows `--controls` left out.
+  A list says in its own line how many of its rows are shown.
 - **R15a.** While the screen is locked every read answers `screen_locked` and reads nothing, and a walk during which it locked is thrown away.
   macOS then names each app as its own window and its own child (seen on macOS 26.4), so a walk would go round instead of reading a window.
   No walk enters the same element twice, whatever a tree claims.
-- **R16.** `see` on a window this client has seen before returns a diff by default: `~` changed, `+` added, `-` with the refs that are gone, then one line of counts.
+- **R16.** `see` on a window this client has seen before returns a diff by default: `~` changed, `+` added, `-` with the refs that are gone.
   When the full block is shorter, the full block is returned.
   `--all` returns the full block.
   A diff with no change is one line.
-- **R17.** `find` returns at most 8 lines, best match first, in the same line format, and says how many matched.
+- **R17.** `find` returns at most 8 lines, best match first, in the same line format, and says how many matched when there are more.
   When nothing matched, the answer says "no match", and that rows or parts off screen were not searched when there are any.
   When the walk stopped early as well, the answer is `timeout` and never "no match", because the element may exist.
 
@@ -219,7 +221,8 @@ Over MCP it is an `act` call with this one step.
   The reply names what every step before the stop did, and how many were not run.
 - **R23.** After each step the engine waits for settle: no notification from the target app for 30 ms, at least 10 ms, at most 1,500 ms unless the step sets its own limit.
   After posted events it waits up to 300 ms for the first notification, because posting returns before the app has seen anything.
-- **R24.** Every step reports one verdict from `ok`, `no_change`, `failed`, `unverified`, `needs_permission`, `refused`, `stale`, plus `via=ax`, `via=event` or `via=foreground`.
+- **R24.** Every step reports one verdict from `ok`, `no_change`, `failed`, `unverified`, `needs_permission`, `refused`, `stale`, plus `via=event` or `via=foreground` when it did not go through accessibility.
+  Steps from the first on that ended in `ok` with nothing more to say are one line, `steps 1-4 ok`.
   An expectation is looked at until it holds or the limit has passed, and looking never delivers anything.
   One that held before the step proves nothing, so then the effect decides that is seen without it.
   One that cannot be checked, such as the value of a secure field, gives `unverified`.

@@ -7,13 +7,12 @@ import Testing
     let reply = o.ask("act", "set", amount, "then", "expect", send, "enabled", "then", "press", send, "then", "press", details)
     #expect(!reply.ok)
     #expect(stable(reply.text) == """
-    step 1 ok via=ax
+    step 1 ok
     step 2 refused class=send
     would press button "Send" in "Invoice 0042" ("Ledger"), and sensitive actions are off. A person has to do this step.
     (1 more not run)
     ~ \(amount) field "Amount" ="then"
     ~ \(send) button "Send"
-    (2 changed, 0 added, 0 removed, 10 elements, 238 rows not shown)
     """)
     #expect(t.did == ["write \(o.i.amount)"])
     #expect(o.ask("see", "--app", "ledger").text.hasPrefix("(no change"))
@@ -36,20 +35,20 @@ import Testing
     #expect(set("1", amount, "value", "1").hasPrefix("step 1 ok"))
     #expect(set("12", amount, "value~", "2").hasPrefix("step 1 ok"))
     #expect(set("13", amount, "value~3").hasPrefix("step 1 ok"))
-    #expect(set("2", send, "enabled").hasPrefix("step 1 failed via=ax expected \(send) enabled\n~ "))
+    #expect(set("2", send, "enabled").hasPrefix("step 1 failed expected \(send) enabled\n~ "))
     #expect(set("3", paid, "value", "off").hasPrefix("step 1 ok"))
     #expect(set("4", "exists", "button", "details").hasPrefix("step 1 ok"))
-    #expect(set("5", "exists", "field", "Details").hasPrefix("step 1 failed via=ax expected exists field Details"))
+    #expect(set("5", "exists", "field", "Details").hasPrefix("step 1 failed expected exists field Details"))
     #expect(set("6", "exists", "Ink").hasPrefix("step 1 ok"))
     #expect(set("7", "window", "invoice").hasPrefix("step 1 ok"))
-    #expect(set("8", "window", "Sent!").hasPrefix("step 1 failed via=ax expected window \"Sent!\""))
-    #expect(set("9", o.ref("Passcode"), "value", "x").hasPrefix("step 1 unverified via=ax it cannot be told whether"))
+    #expect(set("8", "window", "Sent!").hasPrefix("step 1 failed expected window \"Sent!\""))
+    #expect(set("9", o.ref("Passcode"), "value", "x").hasPrefix("step 1 unverified it cannot be told whether"))
     #expect(set("9", "e999", "gone").hasPrefix("not_found "))
     #expect(t.secureReads == 0)
     // True before the press already, so it proves nothing, and nothing else was seen.
     t.did = []
     #expect(o.ask("act", "press", details, "expect", "exists", "Archive all", "--limit", "1").text.hasPrefix("step 1 failed"))
-    #expect(o.ask("act", "press", details, "expect", "exists", "Paid").text.hasPrefix("step 1 no_change via=ax exists Paid was true before already"))
+    #expect(o.ask("act", "press", details, "expect", "exists", "Paid").text.hasPrefix("step 1 no_change exists Paid was true before already"))
     t.onPress[o.details] = { t.nodes[o.i.window]!.children.removeAll { $0 == o.i.send } }
     #expect(o.ask("act", "press", details, "expect", send, "gone").text.hasPrefix("step 1 ok"))
     #expect(t.did.count == 3)
@@ -59,7 +58,7 @@ import Testing
     let o = Office(), details = o.ref("Details"), t = o.i.t
     var looks = 0
     t.onPress[o.details] = { t.onCall = { looks += 1; if looks == 40 { t.nodes[o.i.send]!.facts.enabled = true } } }
-    #expect(o.ask("act", "press", details, "expect", o.ref("Send"), "enabled").text.hasPrefix("step 1 ok via=ax\n~ "))
+    #expect(o.ask("act", "press", details, "expect", o.ref("Send"), "enabled").text.hasPrefix("step 1 ok\n~ "))
     #expect(t.did == ["press \(o.details)"])
     // An answer that never came is made good by an effect that was not there before.
     t.onCall = {}
@@ -81,7 +80,7 @@ import Testing
 @Test func anErrorAfterAStepStillTellsWhatWasDone() {
     let o = Office(), amount = o.ref("Amount")
     let reply = o.ask("act", "set", amount, "1", "then", "press", "e999", "then", "press", amount)
-    #expect(!reply.ok && reply.text.hasPrefix("step 1 ok via=ax\nstep 2 not_found no such ref") && reply.text.contains("(1 more not run)\n~ \(amount)"))
+    #expect(!reply.ok && reply.text.hasPrefix("step 1 ok\nstep 2 not_found no such ref") && reply.text.contains("(1 more not run)\n~ \(amount)"))
 }
 
 @Test func scrolling() {
@@ -103,7 +102,7 @@ import Testing
     o.desktop.menu = t.add("AXMenuBar", [bar("Apple", [item("Sleep")]), bar("Ledger", [item("Quit Ledger")]),
         bar("File", [export, off, item("Twin"), item("Twin"), item("Recent", [item("Invoice 7")]), item("Move to Trash"), item("Send…"), item("Mail", [item("Send to all")])])])
     t.onPress[export] = { t.nodes[o.i.window]!.children.append(t.add("AXSheet", "Export", [])) }
-    #expect(o.ask("act", "menu", "ledger", "file", "Export...", "expect", "window", "Export").text.hasPrefix("step 1 ok via=ax\n+ "))
+    #expect(o.ask("act", "menu", "ledger", "file", "Export...", "expect", "window", "Export").text.hasPrefix("step 1 ok\n+ "))
     #expect(o.log.last!.label == "file > Export..." && o.log.last!.role == "menuitem")
     #expect(o.ask("act", "menu", "7", "File", "Recent", "Invoice 7").text.hasPrefix("step 1 no_change"))
     #expect(t.did.count == 2)
